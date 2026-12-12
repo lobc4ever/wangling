@@ -11,7 +11,8 @@ import type { CourtyardRun } from '../game/controls.ts';
 import { ELEVATION, HEIGHT, METRE, portrait, safePortrait, WIDTH } from '../game/field.ts';
 import type { Point } from '../game/field.ts';
 import type { Painting } from '../game/overlay.ts';
-import { atlasMotion, enemyPose, heroPose } from '../game/pose.ts';
+import { landscape } from '../game/scenery.ts';
+import { atlasMotion, castOnScreen, heroPose } from '../game/pose.ts';
 import type { Pose } from '../game/pose.ts';
 import { isAtlasEnemy } from '../game/waves.ts';
 import type { ClassicEnemy, EnemyKind } from '../game/waves.ts';
@@ -38,7 +39,7 @@ class GraphicsPainting implements Painting {
 
   constructor(private readonly root: Node) {
     const drawing = new Node('墨线');
-    drawing.layer = Layers.Enum.UI_2D;
+    drawing.layer = root.layer;
     root.addChild(drawing);
     this.graphics = drawing.addComponent(Graphics);
   }
@@ -73,6 +74,15 @@ class GraphicsPainting implements Painting {
     this.graphics.stroke();
   }
 
+  polygon(points: Parameters<Painting['path']>[0], fill: string) {
+    const g = this.graphics;
+    g.fillColor = color(fill);
+    g.moveTo(points[0].x - WIDTH / 2, HEIGHT / 2 - points[0].y);
+    for (let i = 1; i < points.length; i++) g.lineTo(points[i].x - WIDTH / 2, HEIGHT / 2 - points[i].y);
+    g.close();
+    g.fill();
+  }
+
   text(value: string, x: number, y: number, size: number, ink: string, align = 'left') {
     let label = this.labels[this.index++];
     if (!label) {
@@ -95,13 +105,32 @@ class GraphicsPainting implements Painting {
   }
 }
 
-function pose(node: Node, pos: Point, facing: Point, motion: Pose) {
-  node.setPosition(pos.x, 0, pos.z);
-  node.setRotationFromEuler(motion.tilt * toDegrees, Math.atan2(facing.x, facing.z) * toDegrees, 0);
-  node.getChildByName('RightLeg')?.setRotationFromEuler(-motion.leg * toDegrees, 0, 0);
-  node.getChildByName('LeftLeg')?.setRotationFromEuler(motion.leg * toDegrees, 0, 0);
-  node.getChildByName('RightArm')?.setRotationFromEuler(motion.arm * toDegrees, motion.yaw * toDegrees, 0);
-  node.getChildByName('Sabre')?.setRotationFromEuler(motion.arm * toDegrees * 0.48, motion.yaw * toDegrees, 0);
+// Dedicated passes ensure that even tall foreground branches never occlude a live actor.
+const SCENERY = 1 << 11, WASH = 1 << 12;
+function rig(node: Node, size = 1) {
+  const bone = (key: string) => node.getChildByName(key);
+  const arm = bone('RightArm');
+  const carried = bone('Sabre') ?? bone('Rust') ?? bone('Standard') ?? bone('MoonEdge');
+  if (arm && carried) {
+    const offset = Vec3.subtract(new Vec3(), carried.position, arm.position);
+    carried.setParent(arm);
+    carried.setPosition(offset);
+  }
+  return { node, arm, right: bone('RightLeg'), left: bone('LeftLeg'), off: bone('LeftArm'),
+    cloth: bone('Scarf') ?? bone('Cape'), size: node.scale.x * size };
+}
+
+function pose(parts: ReturnType<typeof rig>, pos: Point, facing: Point, m: Pose) {
+  const { node, size } = parts;
+  const scale = size * m.scale;
+  node.setScale(scale, scale, scale);
+  node.setPosition(pos.x, m.lift, pos.z);
+  node.setRotationFromEuler(m.tilt * toDegrees, (Math.atan2(facing.x, facing.z) + m.twist) * toDegrees, m.lean * toDegrees);
+  parts.right?.setRotationFromEuler(-m.leg * toDegrees, -m.twist * 27, 0);
+  parts.left?.setRotationFromEuler(m.leg * toDegrees, -m.twist * 27, 0);
+  parts.arm?.setRotationFromEuler(m.arm * toDegrees, m.yaw * toDegrees, -m.lean * toDegrees);
+  parts.off?.setRotationFromEuler(m.left * toDegrees, -m.yaw * 24, m.lean * 32);
+  parts.cloth?.setRotationFromEuler(-m.cloth * 18, (m.cloth - m.twist * 0.48) * toDegrees, m.lean * 25);
 }
 
 @ccclass('CourtyardEntry')
@@ -120,7 +149,11 @@ export class CourtyardEntry extends Component {
   private boardFrame?: SpriteFrame;
   private refresh = 0;
   private network = (event: { isConnected: boolean }) => { if (event.isConnected) this.journey.online(); };
-  private hero!: Node;
+  private hero!: ReturnType<typeof rig>;
+  private backgroundCamera!: Camera;
+  private washCamera!: Camera;
+  private washNode!: Node;
+  private wash!: GraphicsPainting;
   private templates!: Record<ClassicEnemy, Node>;
   private ground: Node[] = [];
   private actors!: Node;
@@ -146,13 +179,47 @@ export class CourtyardEntry extends Component {
     const general = scene.getChildByName('Marshal');
     const camera = this.getComponent(Camera);
     if (!hero || !soldier || !spear || !general || !camera) throw new Error('请重新组装首卷工程。');
-    this.hero = hero;
+    this.hero = rig(hero, 1.29);
+    const contact = hero.getChildByName('Contact');
+    if (contact) contact.active = false;
     this.templates = { soldier, spear, general };
     this.ground = scene.children.filter(child => /^Stage0[1-5]$/.test(child.name));
     this.battleCamera = camera;
     camera.projection = Camera.ProjectionType.ORTHO;
     camera.orthoHeight = HEIGHT / (2 * METRE);
-    camera.visibility &= ~Layers.Enum.UI_2D;
+    camera.visibility &= ~(Layers.Enum.UI_2D | SCENERY | WASH);
+    const assignLayer = (node: Node) => {
+      node.layer = SCENERY;
+      node.children.forEach(assignLayer);
+    };
+    this.ground.forEach(assignLayer);
+    const pass = (name: string, mask: number, priority: number, height: number) => {
+      const node = new Node(name);
+      scene.addChild(node);
+      const c = node.addComponent(Camera);
+      c.projection = Camera.ProjectionType.ORTHO;
+      c.orthoHeight = height;
+      c.visibility = mask;
+      c.priority = priority;
+      c.clearFlags = Camera.ClearFlag.DEPTH_ONLY;
+      return c;
+    };
+    this.backgroundCamera = pass('山水', SCENERY, -5, camera.orthoHeight);
+    this.backgroundCamera.clearColor = color('#acbcb6');
+    this.backgroundCamera.clearFlags = Camera.ClearFlag.SOLID_COLOR;
+    camera.priority = 0;
+    camera.clearFlags = Camera.ClearFlag.DEPTH_ONLY;
+    this.washCamera = pass('设色', WASH, -2, HEIGHT / 2);
+    this.washCamera.node.setPosition(0, 0, 12);
+    this.washNode = new Node('景深');
+    this.washNode.layer = WASH;
+    this.washNode.addComponent(UITransform).setContentSize(WIDTH, HEIGHT);
+    const washCanvas = this.washNode.addComponent(Canvas);
+    washCanvas.alignCanvasWithScreen = false;
+    washCanvas.cameraComponent = this.washCamera;
+    scene.addChild(this.washNode);
+    this.washNode.setPosition(0, 0, 0);
+    this.wash = new GraphicsPainting(this.washNode);
     for (const child of scene.children) {
       if (/^(?:Skull|Sentinel|Marshal)(?:_\d+)?$/.test(child.name)) child.active = false;
     }
@@ -220,7 +287,7 @@ export class CourtyardEntry extends Component {
     this.journey.dispose();
     this.boardFrame?.destroy();
     this.texture?.destroy();
-    for (const node of [this.hudNode, this.actors, this.displayNode, this.barsNode]) {
+    for (const node of [this.hudNode, this.actors, this.displayNode, this.barsNode, this.backgroundCamera?.node, this.washCamera?.node, this.washNode]) {
       if (node?.isValid) node.destroy();
     }
   }
@@ -294,6 +361,8 @@ export class CourtyardEntry extends Component {
     const rect = new Rect(left / width, (height - top - HEIGHT * scale) / height, WIDTH * scale / width, HEIGHT * scale / height);
     this.battleCamera.rect = rect;
     this.displayCamera.rect = rect.clone();
+    this.backgroundCamera.rect = rect.clone();
+    this.washCamera.rect = rect.clone();
   }
 
   private coordinates(event: EventTouch) {
@@ -337,13 +406,21 @@ export class CourtyardEntry extends Component {
       Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
     this.aim.set(focus.x, 0, focus.z);
     this.node.lookAt(this.aim);
-    pose(this.hero, b.player, b.facing, heroPose(b));
+    this.backgroundCamera.node.setPosition(this.node.position);
+    this.backgroundCamera.node.setRotation(this.node.rotation);
+    const motion = heroPose(b, this.run.swipe);
+    pose(this.hero, b.player, motion.facing, motion);
+    this.wash.begin();
+    landscape(this.wash, this.run);
+    this.wash.end();
 
     if (b !== this.previous) {
       for (const ground of this.ground) ground.active = ground.name === b.stage.model;
     }
+    const cast = castOnScreen(b, this.run.reducedEffects);
+    const visible = new Set(cast.map(item => item.enemy.id));
     for (const [id, unit] of this.units) {
-      if (b !== this.previous || !b.enemies.some(e => e.id === id)) {
+      if (b !== this.previous || !visible.has(id)) {
         unit.node.active = false;
         const pool = this.pool.get(unit.kind) ?? [];
         pool.push(unit);
@@ -353,7 +430,7 @@ export class CourtyardEntry extends Component {
     }
     this.previous = b;
 
-    for (const e of b.enemies) {
+    for (const {enemy: e, pos, pose: stance} of cast) {
       let unit = this.units.get(e.id);
       if (!unit) {
         unit = this.pool.get(e.kind)?.pop() ?? this.createUnit(e.kind);
@@ -361,10 +438,12 @@ export class CourtyardEntry extends Component {
         this.units.set(e.id, unit);
       }
       if (unit.ink && unit.actor) {
-        unit.node.setPosition(e.pos.x, 0, e.pos.z);
-        unit.node.setRotationFromEuler(0, Math.atan2(e.facing.x, e.facing.z) * toDegrees, 0);
+        const { scale, lean } = stance;
+        unit.node.setScale(scale, scale, scale);
+        unit.node.setPosition(pos.x, 0, pos.z);
+        unit.node.setRotationFromEuler(e.hp ? 0 : stance.tilt * toDegrees, Math.atan2(e.facing.x, e.facing.z) * toDegrees, lean * toDegrees);
         unit.ink.show(unit.actor.sample(atlasMotion(e, unit.actor.role, b.ms)));
-      } else pose(unit.node, e.pos, e.facing, enemyPose(e, b.ms));
+      } else pose(unit.rig!, pos, e.facing, stance);
     }
 
     this.paint.begin();
@@ -380,13 +459,14 @@ export class CourtyardEntry extends Component {
     }
     const node = instantiate(this.templates[kind]);
     this.actors.addChild(node);
-    return { node, kind };
+    return { node, kind, rig: rig(node, kind === 'soldier' ? 1.09 : 1) };
   }
 }
 
 interface CreatorUnit {
   node: Node;
   kind: EnemyKind;
+  rig?: ReturnType<typeof rig>;
   ink?: InkRenderer;
   actor?: ReturnType<typeof carve>;
 }

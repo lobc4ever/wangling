@@ -138,7 +138,7 @@ async function assemble(archive, output) {
     if (process.argv.includes('--candidate')) {
       await rename(join(assets, 'resources'), join(project, 'review-images'));
       await rename(join(assets, 'resources.meta'), join(project, 'review-images.meta'));
-      const log = '\n\n## MUT-201 · 微信测试版\n沿用原 GLB 三维模型、贴图和脚底原点。仅在导出副本中无损压缩网格。审阅图移至 review-images，战役从 01_CourtyardBattle.scene 启动。\n';
+      const log = '\n\n## MUT-208 · 卷首三刀\n沿用原 GLB 三维模型、贴图和脚底原点。GLB 为立体网格，无精灵切片，角色面向本地 +Z，足底为锚点。Wayfarer、Skull、Sentinel 采用不透明水墨材质和独立关节，红巾单独着色。运行时将手持物挂到右臂，场景与角色分层绘制。仅在导出副本中无损压缩网格。审阅图移至 review-images，战役从 01_CourtyardBattle.scene 启动。\n';
       await writeFile(join(project, 'MODLOG.md'), log, { flag: 'a' });
     }
 

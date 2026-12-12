@@ -10,7 +10,23 @@ import type { ScoreParts } from './score.ts';
 export type Phase = 'ready' | 'battle' | 'paused' | 'countdown' | 'won' | 'lost';
 export type Move = 'auto' | 'crescent' | 'roll' | 'charge' | 'execute' | 'shock';
 export type EffectKind = Move | 'hit' | 'dodge' | 'dust' | 'return' | 'fracture' | 'shadow' | 'echo' | 'blade';
-export interface Effect { kind: EffectKind; at: number; pos: Point; radius: number; angle: number; amount?: number }
+export interface Contact {
+  id: number; kind: EnemyKind; pos: Point; facing: Point; away: Point;
+  killed: boolean; blocked: boolean; damage: number; fallen?: Enemy;
+}
+export interface Effect {
+  kind: EffectKind; at: number; pos: Point; radius: number; angle: number; amount?: number;
+  degrees?: number; contacts?: Contact[]; beat?: number; from?: Point; hold?: number;
+}
+export type Cue = 'hit' | 'dodge' | 'guard' | 'roll' | 'ready' | 'wind' | 'light' | 'backhand'
+  | 'heavy' | 'execute' | 'shock' | 'echo' | 'warning';
+export type Signal = (cue: Cue, broken?: boolean) => void;
+export const CRESCENT_DEGREES = 140;
+const AUTO = [
+  { damage: 13, radius: 1.7, interval: 240, hold: 16 },
+  { damage: 15, radius: 1.7, interval: 300, hold: 24 },
+  { damage: 31, radius: 2.1, interval: 360, hold: 48 },
+];
 export interface Warning {
   pos: Point;
   start: number;
@@ -62,6 +78,7 @@ interface Segment {
   kind: EffectKind;
   pos: Point;
   damage: number;
+  beat?: number;
   radius: number;
   direction?: Point;
   degrees?: number;
@@ -107,6 +124,20 @@ export class CourtyardBattle {
   lessonDone = false;
   chargeAt: number | null = null;
   effects: Effect[] = [];
+  // Presentation only. A delayed card proc must never restart the attack animation.
+  action?: Effect;
+  private readonly signal?: Signal;
+  private warnedAt = -Infinity;
+  get windup() {
+    if (!this.walking || !this.canAct() || this.chargeAt !== null || this.nextAuto - this.ms > 80) return;
+    const beat = this.ms - this.lastAuto > 1050 ? 0 : this.autoStep;
+    const nearest = this.nearest(this.enemies);
+    if (!nearest) return;
+    const gap = length(delta(nearest.pos, this.player)) - AUTO[beat].radius;
+    const lead = Math.max(gap * 125, this.nextAuto - this.ms);
+    if (lead >= 80) return;
+    return { beat, amount: clamp(1 - lead / 80, 0, 1), toward: unit(delta(nearest.pos, this.player)) };
+  }
   enemies: Enemy[] = [];
   score = new Score();
   kills = 0;
@@ -142,9 +173,10 @@ export class CourtyardBattle {
   private readonly onResult?: (result: BattleResult) => void;
 
   constructor(onResult?: (result: BattleResult) => void, options: {
-    stage?: Stage; health?: number; rage?: number; ranks?: Readonly<Ranks>; orders?: readonly Order[];
+    signal?: Signal; stage?: Stage; health?: number; rage?: number; ranks?: Readonly<Ranks>; orders?: readonly Order[];
   } = {}) {
     this.onResult = onResult;
+    this.signal = options.signal;
     this.stage = options.stage ?? FIRST_VOLUME[0];
     this.arrivals = stageArrivals(this.stage);
     this.player = { ...this.stage.start };
@@ -163,7 +195,7 @@ export class CourtyardBattle {
       number: this.stage.number, arrivals: this.arrivals, cursor: this.cursor, phase: this.phase,
       ms: this.ms, stepped: this.stepped, health: this.health, rage: this.rage, player: this.player,
       heading: this.heading, facing: this.facing, walking: this.walking, startedMoving: this.startedMoving,
-      running: this.running, lessonDone: this.lessonDone, effects: this.effects, enemies: this.enemies,
+      running: this.running, lessonDone: this.lessonDone, effects: [] as Effect[], enemies: this.enemies,
       score: this.score.snapshot(), kills: this.kills, result: this.result, fallenTo: this.fallenTo,
       invulnerableUntil: this.invulnerableUntil, lockedUntil: this.lockedUntil, rolling: this.rolling,
       nextAuto: this.nextAuto, lastAuto: this.lastAuto, autoStep: this.autoStep, autoHits: this.autoHits,
@@ -182,6 +214,9 @@ export class CourtyardBattle {
         !['battle', 'countdown', 'paused', 'won', 'lost'].includes(state.phase)) throw Error('战斗存档不匹配');
     this.score.restore(score);
     Object.assign(this, state);
+    // Older saves contained cosmetic effects. Never replay stale contacts or sound.
+    this.effects = [];
+    this.action = undefined;
     this.pause();
   }
 
@@ -214,6 +249,8 @@ export class CourtyardBattle {
       enemy.warning = null;
       enemy.recovery = this.ms + 650;
     }
+    this.action = undefined;
+    this.effects = [];
     this.phase = 'paused';
     return true;
   }
@@ -300,7 +337,8 @@ export class CourtyardBattle {
     this.rolling = { direction: this.facing, origin: { ...this.player }, start: this.ms };
     this.readyAt.roll = this.ms + COOLDOWN.roll;
     this.cancelCharge();
-    this.effect('roll', this.player, 0.65, this.facing);
+    this.action = this.effect('roll', this.player, 0.65, this.facing);
+    this.signal?.('roll');
     const damage = cardValue(this.ranks, 'shadow');
     if (damage) {
       const segment = { kind: 'shadow', pos: { ...this.player }, radius: 2, damage } as const;
@@ -311,13 +349,15 @@ export class CourtyardBattle {
     return true;
   }
 
+  get crescentRadius() { return this.orders.includes('wide') ? 4.32 : 3.6; }
+
   crescent(direction: Point) {
     if (!this.canAct() || this.chargeAt !== null || this.remaining('crescent')) return false;
     this.facing = direction;
     this.readyAt.crescent = this.ms + COOLDOWN.crescent;
     const cast = this.cast('crescent');
-    const segment = { kind: 'crescent', pos: { ...this.player }, radius: this.orders.includes('wide') ? 4.32 : 3.6,
-      direction: { ...direction }, degrees: 140, damage: 42 } as const;
+    const segment = { kind: 'crescent', pos: { ...this.player }, radius: this.crescentRadius,
+      direction: { ...direction }, degrees: CRESCENT_DEGREES, damage: 42 } as const;
     this.strike(cast, segment);
     const bonus = cardValue(this.ranks, 'return');
     if (bonus) this.later(250, cast, { ...segment, kind: 'return', damage: 42 * bonus / 100 });
@@ -373,13 +413,16 @@ export class CourtyardBattle {
     const available = chosen ? [] : this.enemies.filter(e => this.executable(e));
     const enemy = chosen ?? available.find(e => isBoss(e.kind)) ?? this.nearest(available);
     if (!enemy || !this.enemies.includes(enemy) || !this.executable(enemy)) return false;
+    const from = this.player;
     const approach = unit(delta(enemy.pos, this.player));
     this.player = this.slide(this.player, add(enemy.pos, approach, -0.55));
     this.facing = approach;
     this.lockedUntil = this.ms + 350;
     this.invulnerableUntil = Math.max(this.invulnerableUntil, this.lockedUntil);
-    this.effect('execute', enemy.pos, 1.45, approach);
-    this.damage(enemy, enemy.hp, this.cast('execute'));
+    const cut = this.effect('execute', enemy.pos, 1.45, approach);
+    cut.from = from;
+    cut.contacts = [this.damage(enemy, enemy.hp, this.cast('execute'))];
+    this.present(cut, 70, 'execute');
     const draw = cardValue(this.ranks, 'lantern');
     if (draw) {
       for (const foe of this.enemies) {
@@ -439,6 +482,9 @@ export class CourtyardBattle {
 
   private step() {
     this.score.expire(this.ms);
+    if (this.chargeAt !== null && this.ms - this.chargeAt >= 820 && this.ms - this.chargeAt < 820 + STEP) {
+      this.signal?.('ready');
+    }
     this.effects = this.effects.filter(e => this.ms - e.at < 650);
     this.spawn();
     this.movePlayer();
@@ -472,6 +518,8 @@ export class CourtyardBattle {
       if (lane % 2) anchors = [anchors[1], anchors[0], anchors[2]];
       offset = { x: (Math.floor(lane / 2) - 1) * 0.96, z: (lane % 2) * 0.73 };
     }
+    // Stagger the first three contacts without changing the second wave or the wave budget.
+    if (this.stage.number === 1 && arrival.id === 1) offset.z += 0.6;
     if (arrival.kind !== 'soldier') offset = { x: 0, z: 0 };
     const preferred = [...anchors.map(anchor => this.bounded(add(anchor, offset))),
       ...EXIT_AXES.map(axis => this.bounded(add(this.player, axis, 6)))]
@@ -512,14 +560,14 @@ export class CourtyardBattle {
   private auto() {
     if (!this.canAct() || !this.walking || this.chargeAt !== null || this.ms < this.nextAuto) return;
     const step = this.ms - this.lastAuto > 1050 ? 0 : this.autoStep;
-    const radius = step === 2 ? 2.1 : 1.7;
+    const { radius, damage, interval } = AUTO[step];
     const target = this.nearest(this.enemies.filter(e => length(delta(e.pos, this.player)) <= radius && this.clearPath(this.player, e.pos)));
     if (!target) return;
     this.facing = unit(delta(target.pos, this.player));
     this.lastAuto = this.ms;
-    this.nextAuto = this.ms + [240, 300, 360][step];
+    this.nextAuto = this.ms + interval;
     this.autoStep = (step + 1) % 3;
-    this.strike(this.cast('auto'), { kind: 'auto', pos: this.player, damage: [13, 15, 31][step],
+    this.strike(this.cast('auto'), { kind: 'auto', pos: this.player, damage, beat: step,
       radius, direction: this.facing, degrees: 155 });
     this.autoHits++;
     if (this.autoHits % 5 === 0) {
@@ -530,7 +578,10 @@ export class CourtyardBattle {
 
   private strike(cast: Cast, segment: Segment, exclude?: Enemy) {
     const { kind, direction, degrees = 360, radius, damage, pos, reach } = segment;
-    this.effect(kind, pos, reach ?? radius, direction, reach === undefined ? undefined : radius);
+    const cut = this.effect(kind, pos, reach ?? radius, direction, reach === undefined ? undefined : radius);
+    cut.degrees = degrees;
+    cut.beat = segment.beat;
+    const contacts: Contact[] = cut.contacts = [];
     const cone = Math.cos(degrees * Math.PI / 360);
     const targets = this.enemies.filter(enemy => {
       if (enemy === exclude || !this.clearPath(pos, enemy.pos)) return false;
@@ -542,21 +593,38 @@ export class CourtyardBattle {
     for (const enemy of targets) {
       const cracked = (enemy.crackedUntil ?? 0) > this.ms;
       const amount = cracked ? damage * (1 + cardValue(this.ranks, 'sigil') / 100) : damage;
-      this.damage(enemy, Math.max(1, Math.round(amount)), cast, segment);
+      contacts.push(this.damage(enemy, Math.max(1, Math.round(amount)), cast, segment));
       if (enemy.hp === 0) continue;
       if (kind === 'auto' && damage === 31 && this.ranks.sigil) enemy.crackedUntil = this.ms + 2000;
       if (!isBoss(enemy.kind) && (kind === 'shock' || (kind === 'auto' && damage === 31))) {
         enemy.pos = this.slide(enemy.pos, add(enemy.pos, unit(delta(enemy.pos, pos)), 0.85));
       }
     }
+    const beat = segment.beat ?? 0;
+    if (kind === 'auto') this.present(cut, AUTO[beat].hold, beat === 2 ? 'heavy' : beat ? 'backhand' : 'light');
+    else if (kind === 'crescent') this.present(cut, 36, 'backhand');
+    else if (kind === 'charge') this.present(cut, damage >= 69 ? 60 : 30, damage >= 69 ? 'heavy' : 'light');
+    else if (kind === 'shock') this.present(cut, 55, 'shock');
+    else this.present(cut, 18, 'echo', false);
     return targets;
   }
 
+  private present(cut: Effect, hold: number, cue: Cue, primary = true) {
+    const hits = cut.contacts!;
+    cut.hold = hits.length ? hold : 0;
+    if (primary) this.action = cut;
+    if (hits.length) this.signal?.(hits.every(c => c.blocked) ? 'guard' : cue, hits.some(c => c.killed));
+    else if (primary) this.signal?.('wind');
+  }
+
   private damage(enemy: Enemy, damage: number, cast: Cast, segment?: Segment) {
-    if (enemy.kind === 'shield' && segment && segment.kind !== 'fracture' &&
-      dot(unit(delta(segment.pos, enemy.pos)), enemy.facing) >= 0.5 - 1e-8) {
+    const away = unit(delta(enemy.pos, segment?.pos ?? this.player));
+    const blocked = enemy.kind === 'shield' && !!segment && segment.kind !== 'fracture' &&
+      dot(away, enemy.facing) <= -0.5 + 1e-8;
+    if (blocked) {
       damage = Math.max(1, Math.round(damage * 0.4));
     }
+    const lost = Math.min(enemy.hp, damage);
     enemy.hp = Math.max(0, enemy.hp - damage);
     const killed = enemy.hp === 0;
     if (cast.kind !== 'shock') this.rage = Math.min(100, this.rage + 2 + (killed ? 7 : 0));
@@ -582,6 +650,9 @@ export class CourtyardBattle {
       enemy.markedAtHalf = true;
       if (!this.marked(enemy)) enemy.markUntil = this.ms + MARK_MS;
     }
+    return { id: enemy.id, kind: enemy.kind, pos: { ...enemy.pos }, facing: { ...enemy.facing },
+      damage: lost, away: length(away) ? away : this.facing, killed, blocked,
+      fallen: killed ? { ...enemy, warning: null, secondWarning: undefined, dash: undefined, walking: false } : undefined };
   }
 
   private moveEnemies() {
@@ -623,7 +694,13 @@ export class CourtyardBattle {
       if (distance > 0.001) enemy.facing = unit(relative);
       const retreat = enemy.kind === 'bow' && this.enemies.length > 3 && distance < 3.1;
       const canRetreat = retreat && length(delta(this.slide(enemy.pos, add(enemy.pos, enemy.facing, -0.2)), enemy.pos)) > 0.12;
-      if (!canRetreat && this.telegraph(enemy, distance)) continue;
+      if (!canRetreat && this.telegraph(enemy, distance)) {
+        if (this.ms - this.warnedAt >= 400 && enemy.kind !== 'soldier') {
+          this.signal?.('warning');
+          this.warnedAt = this.ms;
+        }
+        continue;
+      }
       let repulsion: Point = { x: 0, z: 0 };
       for (const neighbor of this.enemies) {
         if (neighbor === enemy) continue;
@@ -659,7 +736,8 @@ export class CourtyardBattle {
     if (isSoldier && this.enemies.some(e => e.kind === 'lord' && e.opened && e.openingAt! + 1000 > this.ms &&
       length(delta(e.pos, this.player)) <= 4)) return false;
     if (volley) return this.startVolley(enemy, live);
-    const warning: Warning = { pos: { ...enemy.pos }, start: this.ms, impact: this.ms + rules.tell, radius: rules.radius };
+    const firstTell = this.stage.number === 1 && isSoldier && enemy.id <= 3 && !enemy.lastWarning;
+    const warning: Warning = { pos: { ...enemy.pos }, start: this.ms, impact: this.ms + (firstTell ? 800 : rules.tell), radius: rules.radius };
     if (isBoss(enemy.kind)) warning.move = 'sweep';
     if (isSpear) {
       if (this.ms - Math.max(this.lastSpearTell, this.lastSpearImpact - 200) < 700) return false;
@@ -740,6 +818,7 @@ export class CourtyardBattle {
           this.ironShield = cardValue(this.ranks, 'armor');
           this.ironUntil = this.ms + 3000;
           this.effect('dodge', this.player, 1);
+          this.signal?.('dodge');
         }
       } else if (this.threatens(warning, this.player) && this.clearPath(warning.pos, this.player)) {
         const damage = enemyDamage(enemy.kind, this.stage.endless, warning.damage);
@@ -752,7 +831,8 @@ export class CourtyardBattle {
         this.invulnerableUntil = this.ms + 450;
         this.cancelCharge();
         this.score.hit();
-        this.effect('hit', this.player, 0.8, this.facing, wound);
+        this.action = this.effect('hit', this.player, 0.8, unit(delta(this.player, warning.pos)), wound);
+        this.signal?.(wound ? 'hit' : 'guard');
         if (this.health === 0) {
           this.fallenTo = ENEMIES[enemy.kind].name;
           this.settle('lost');
@@ -821,7 +901,9 @@ export class CourtyardBattle {
   }
 
   private effect(kind: EffectKind, pos: Point, radius: number, direction = this.facing, amount?: number) {
-    this.effects.push({ kind, at: this.ms, pos: { ...pos }, radius, angle: Math.atan2(direction.z, direction.x), amount });
+    const effect: Effect = { kind, at: this.ms, pos: { ...pos }, radius, angle: Math.atan2(direction.z, direction.x), amount };
+    this.effects.push(effect);
+    return effect;
   }
 }
 

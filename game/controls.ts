@@ -1,11 +1,11 @@
-import type { BattleResult } from './battle.ts';
+import type { BattleResult, Signal } from './battle.ts';
 import { CourtyardBattle, markHeight } from './battle.ts';
 import { Draft, linked, PAIRS } from './cards.ts';
 import type { Pick, Random } from './cards.ts';
 import type { ScoreParts } from './score.ts';
 import { CAMPAIGN, endlessStage } from './waves.ts';
 import type { Stage } from './waves.ts';
-import { clamp, FollowCamera, HEIGHT, WIDTH } from './field.ts';
+import { add, clamp, FollowCamera, HEIGHT, WIDTH, METRE } from './field.ts';
 import type { ScreenPoint } from './field.ts';
 
 export interface Box { x: number; y: number; w: number; h: number }
@@ -20,6 +20,7 @@ const draftButtons = ['pick1', 'pick2', 'pick3'] as const;
 export type Button = 'turn' | 'execute' | 'shock' | 'pause' | 'primary' | typeof draftButtons[number];
 export interface RunResult extends BattleResult { stages: readonly BattleResult[] }
 export interface RunEvents {
+  onSignal?: Signal;
   onDraft?: (offer: readonly Pick[]) => void;
   onFinish?: (result: RunResult) => void;
   onDown?: () => void;
@@ -74,6 +75,12 @@ export class CourtyardRun {
     this.camera.follow(this.battle.player);
   }
 
+  get swipe() {
+    const c = this.contact;
+    if (c?.type === 'swipe' && !this.battle.remaining('crescent')) {
+      return this.camera.groundDirection(c.swipeEnd.x - c.first.x, c.swipeEnd.y - c.first.y);
+    }
+  }
   get offer() { return this.draft.options; }
   get down() { return this.battle.phase === 'lost' && !this.summary; }
   get actionBoxes() {
@@ -144,6 +151,7 @@ export class CourtyardRun {
       if (result.outcome === 'lost') this.finish(result);
       else if (this.offer) this.events.onDraft?.(this.offer);
     }, {
+      signal: this.events.onSignal,
       stage: this.stages[this.stageIndex] ?? endlessStage(this.stageIndex + 1 - CAMPAIGN.length),
       health: this.records[this.records.length - 1]?.health, rage: this.records[this.records.length - 1]?.rage,
       ranks: this.draft.ranks, orders: this.draft.nextOrders,
@@ -220,6 +228,14 @@ export class CourtyardRun {
   update(ms: number) {
     this.battle.advance(clamp(ms, 0, 100));
     this.camera.follow(this.battle.player);
+    const a = this.battle.action;
+    if (!this.reducedEffects && a && (a.hold ?? 0) >= 45 && this.battle.ms - a.at < 90 &&
+        !this.battle.enemies.some(e => e.warning)) {
+      const amplitude = (a.kind === 'execute' || a.kind === 'shock' ? 3 : 2) / METRE;
+      const t = (this.battle.ms - a.at) / 90;
+      this.camera.focus = add(this.camera.focus,{x: Math.cos(a.angle),z: Math.sin(a.angle)},
+        amplitude * (1 - t) ** 2 * Math.cos(t * 5));
+    }
     if (this.battle.ms >= this.noticeUntil) this.notice = '';
     if (this.battle.phase !== 'battle') {
       if (this.contact && !this.contact.choice) this.cancel();

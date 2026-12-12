@@ -38,6 +38,13 @@ const draw: Painting = {
     if (close) ctx.closePath();
     ctx.stroke();
   },
+  polygon(points,color) {
+    ctx.fillStyle=color;
+    ctx.beginPath();
+    for (const point of points) ctx.lineTo(point.x,point.y);
+    ctx.closePath();
+    ctx.fill();
+  },
   text(value, x, y, size, color, align = 'left') {
     ctx.fillStyle = color;
     ctx.font = size + 'px "Microsoft YaHei", "PingFang SC", system-ui, sans-serif';

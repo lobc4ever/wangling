@@ -22,8 +22,9 @@ function play(seed, pair, frameMs, inputMs) {
     b.damage = (enemy, amount, cast, segment) => {
       const hits = (blows.get(enemy.id) ?? 0) + (segment?.kind === 'auto' ? 1 : Infinity);
       blows.set(enemy.id, hits);
-      damage(enemy, amount, cast, segment);
+      const contact = damage(enemy, amount, cast, segment);
       if (enemy.kind === 'soldier' && !enemy.hp && Number.isFinite(hits)) row.autoOnly[Math.min(2, hits-1)]++;
+      return contact;
     };
     let empty = 0, chain = 0;
     const step = b.step.bind(b);

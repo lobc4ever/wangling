@@ -3,7 +3,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { CourtyardRun } from '../../game/controls.ts';
 import { ELEVATION, HEIGHT, METRE, WIDTH } from '../../game/field.ts';
 import type { Point } from '../../game/field.ts';
-import { atlasMotion, enemyPose, heroPose } from '../../game/pose.ts';
+import { landscape } from '../../game/scenery.ts';
+import { atlasMotion, castOnScreen, heroPose } from '../../game/pose.ts';
 import type { Pose } from '../../game/pose.ts';
 import { FIRST_VOLUME, isAtlasEnemy } from '../../game/waves.ts';
 import type { AtlasEnemy, ClassicEnemy, EnemyKind } from '../../game/waves.ts';
@@ -120,33 +121,44 @@ function placeholderStage(number: number) {
 }
 
 type Unit = { kind: EnemyKind; object: T.Group; right?: T.Object3D; left?: T.Object3D;
-  arm?: T.Object3D; saber?: T.Object3D; animate?: (enemy: Enemy, ms: number) => void };
+  arm?: T.Object3D; cloth?: T.Object3D; off?: T.Object3D; size?: number; animate?: (enemy: Enemy, ms: number) => void };
 function makeUnit(model: T.Group, scale: number, kind: EnemyKind = 'soldier'): Unit {
   const object = model.clone(true);
   object.scale.setScalar(scale);
-  return { kind, object, right: object.getObjectByName('RightLeg'), left: object.getObjectByName('LeftLeg'),
-    arm: object.getObjectByName('RightArm'), saber: object.getObjectByName('Sabre') };
+  const get = (name: string) => object.getObjectByName(name);
+  const arm = get('RightArm'), carried = get('Sabre') ?? get('Rust') ?? get('Standard') ?? get('MoonEdge');
+  if (arm && carried) arm.attach(carried);
+  return { kind, object, size:scale, right:get('RightLeg'), left:get('LeftLeg'),
+    arm, off:get('LeftArm'), cloth:get('Scarf') ?? get('Cape') };
 }
 
-function pose(unit: Unit, point: Point, facing: Point, motion: Pose) {
-  unit.object.position.set(point.x, 0, point.z);
-  unit.object.rotation.set(motion.tilt, Math.atan2(facing.x, facing.z), 0, 'YXZ');
-  if (unit.left) unit.left.rotation.x = motion.leg;
-  if (unit.right) unit.right.rotation.x = -motion.leg;
-  if (unit.arm) {
-    unit.arm.rotation.x = motion.arm;
-    unit.arm.rotation.y = motion.yaw;
-  }
-  if (unit.saber) {
-    unit.saber.rotation.x = motion.arm * 0.48;
-    unit.saber.rotation.y = motion.yaw;
-  }
+function pose(unit: Unit, point: Point, facing: Point, m: Pose) {
+  unit.object.position.set(point.x, m.lift, point.z);
+  unit.object.scale.setScalar((unit.size ?? 1) * m.scale);
+  unit.object.rotation.set(m.tilt, Math.atan2(facing.x, facing.z) + m.twist, m.lean, 'YXZ');
+  unit.left?.rotation.set(m.leg,-m.twist*0.47,0);
+  unit.right?.rotation.set(-m.leg,-m.twist*0.47,0);
+  unit.arm?.rotation.set(m.arm,m.yaw,-m.lean,'YXZ');
+  unit.off?.rotation.set(m.left,-m.yaw*0.42,m.lean*0.56);
+  unit.cloth?.rotation.set(-m.cloth*0.31,m.cloth-m.twist*0.48,m.lean*0.44);
 }
 
 export async function makeWorld(canvas: HTMLCanvasElement) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setClearColor(0xb9c0b9);
-  const scene = new T.Scene();
+  const scene = new T.Scene(), terrain = new T.Scene();
+  const paper = document.createElement('canvas');
+  paper.width = WIDTH*2; paper.height = HEIGHT*2;
+  const ctx = paper.getContext('2d')!;
+  ctx.scale(2,2); ctx.lineJoin = 'round';
+  const washMap = new T.CanvasTexture(paper);
+  washMap.colorSpace = T.SRGBColorSpace;
+  washMap.generateMipmaps = false;
+  washMap.minFilter = T.LinearFilter;
+  const layer = new T.Scene(), lens = new T.OrthographicCamera(-1,1,1,-1,0,2);
+  lens.position.z = 1;
+  layer.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.MeshBasicMaterial({map:washMap,transparent:true})));
+  renderer.autoClear = false;
   const camera = new T.OrthographicCamera(-WIDTH / METRE / 2, WIDTH / METRE / 2, HEIGHT / METRE / 2, -HEIGHT / METRE / 2, 0.03, 130);
   const grounds = new Map<string, T.Group>();
   let heroModel = placeholder(true);
@@ -174,7 +186,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
   const scale = source === 'v2.2.0' ? { soldier: 0.79, spear: 1.063, general: 1.02 }
     : { soldier: 0.79, spear: 1.22, general: 1.63 };
   let visibleGround: T.Group | undefined;
-  const hero = makeUnit(heroModel, 0.68);
+  const hero = makeUnit(heroModel, 0.68 * 1.29);
   scene.add(hero.object);
   const enemies = new Map<number, Unit>();
   const pool = new Map<EnemyKind, Unit[]>();
@@ -185,13 +197,11 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
   let width = 0, height = 0;
 
   function createUnit(kind: EnemyKind): Unit {
-    if (!isAtlasEnemy(kind)) return makeUnit(models[kind], scale[kind], kind);
+    if (!isAtlasEnemy(kind)) return makeUnit(models[kind], scale[kind] * (kind === 'soldier' ? 1.09 : 1), kind);
     const actor = actors.get(kind) ?? carve(kind);
     actors.set(kind, actor);
     const object = new T.Group();
     return { kind, object, animate(enemy, ms) {
-      object.position.set(enemy.pos.x, 0, enemy.pos.z);
-      object.rotation.y = Math.atan2(enemy.facing.x, enemy.facing.z);
       const parts = actor.sample(atlasMotion(enemy, kind, ms));
       for (const [i, { mesh, transform }] of parts.entries()) {
         let geometry = meshes.get(mesh);
@@ -226,19 +236,22 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       }
       const b = run.battle;
       if (previous !== b) {
-        if (visibleGround) scene.remove(visibleGround);
+        if (visibleGround) terrain.remove(visibleGround);
         visibleGround = grounds.get(b.stage.model);
-        if (visibleGround) scene.add(visibleGround);
+        if (visibleGround) terrain.add(visibleGround);
       }
       const back = run.camera.back;
       const focus = run.camera.focus;
       camera.position.set(focus.x + back.x * Math.cos(ELEVATION) * 38,
         Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
       camera.lookAt(focus.x, 0, focus.z);
-      pose(hero, b.player, b.facing, heroPose(b));
+      const motion = heroPose(b,run.swipe);
+      pose(hero,b.player,motion.facing,motion);
+      const cast = castOnScreen(b,run.reducedEffects);
+      const visible = new Set(cast.map(item=>item.enemy.id));
 
       for (const [id, enemy] of enemies) {
-        if (previous !== b || !b.enemies.some(e => e.id === id)) {
+        if (previous !== b || !visible.has(id)) {
           scene.remove(enemy.object);
           const group = pool.get(enemy.kind) ?? [];
           group.push(enemy);
@@ -247,16 +260,43 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
         }
       }
       previous = b;
-      for (const e of b.enemies) {
+      for (const { enemy:e, pos, pose:stance } of cast) {
         let enemy = enemies.get(e.id);
         if (!enemy) {
           enemy = pool.get(e.kind)?.pop() ?? createUnit(e.kind);
           enemies.set(e.id, enemy);
           scene.add(enemy.object);
         }
-        if (enemy.animate) enemy.animate(e, b.ms);
-        else pose(enemy, e.pos, e.facing, enemyPose(e, b.ms));
+        if (enemy.animate) {
+          enemy.animate(e, b.ms);
+          stance.twist = 0;
+          if (e.hp) stance.tilt = 0;
+        }
+        pose(enemy,pos,e.facing,stance);
       }
+      ctx.clearRect(0,0,WIDTH,HEIGHT);
+      landscape({
+        rect({x,y,w,h},color,r=0) {
+          ctx.fillStyle=color; ctx.beginPath(); ctx.roundRect(x,y,w,h,r); ctx.fill();
+        },
+        path(points,color,width) {
+          ctx.strokeStyle=color; ctx.lineWidth=width; ctx.beginPath();
+          for(const point of points) ctx.lineTo(point.x,point.y);
+          ctx.stroke();
+        },
+        polygon(points,color) {
+          ctx.fillStyle=color; ctx.beginPath();
+          for (const point of points) ctx.lineTo(point.x,point.y);
+          ctx.closePath(); ctx.fill();
+        },
+        text() {},
+      },run);
+      washMap.needsUpdate = true;
+      renderer.clear();
+      renderer.render(terrain,camera);
+      renderer.clearDepth();
+      renderer.render(layer,lens);
+      renderer.clearDepth();
       renderer.render(scene, camera);
     },
   };

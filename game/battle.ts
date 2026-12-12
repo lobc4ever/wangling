@@ -1,6 +1,6 @@
 import { add, clamp, delta, dot, length, unit } from './field.ts';
 import type { Point } from './field.ts';
-import { ENEMIES, FIRST_VOLUME, LIVE_LIMIT, MINIMUM_MS, stageArrivals } from './waves.ts';
+import { ENEMIES, FIRST_VOLUME, isBoss, isTwin, LIVE_LIMIT, MINIMUM_MS, stageArrivals } from './waves.ts';
 import type { Arrival, EnemyKind, Stage } from './waves.ts';
 import { cardValue, emptyRanks, linked, PAIRS } from './cards.ts';
 import type { Order, Ranks } from './cards.ts';
@@ -18,6 +18,9 @@ export interface Warning {
   radius: number;
   direction?: Point;
   reach?: number;
+  move?: 'shot' | 'push' | 'volley' | 'sweep';
+  damage?: number;
+  reverse?: boolean;
 }
 export interface Enemy {
   id: number;
@@ -34,6 +37,12 @@ export interface Enemy {
   extraRecovery?: number;
   crackedUntil?: number;
   warning: Warning | null;
+  secondWarning?: Warning;
+  lastWarning?: Warning;
+  openingAt?: number;
+  opened?: boolean;
+  volleyNext?: boolean;
+  chainVolley?: boolean;
   walking: boolean;
 }
 export interface BattleResult {
@@ -65,9 +74,17 @@ const MARK_MS = 1800;
 const COOLDOWN = { crescent: 2300, roll: 1150, charge: 1600 };
 type Cooldown = keyof typeof COOLDOWN;
 const PLAYER_RADIUS = 0.35;
-export const markHeight = (kind: EnemyKind) => kind === 'general' ? 2.65 : kind === 'spear' ? 2.1 : 1.65;
+const MARK_HEIGHT = { soldier: 1.65, spear: 2.1, general: 2.65, bow: 1.76, shield: 2.2,
+  captain: 2.84, long: 3.17, short: 3.17, lord: 3.44 };
+export const markHeight = (kind: EnemyKind) => MARK_HEIGHT[kind];
+export const warningsFor = (enemy: Enemy): Warning[] =>
+  enemy.warning ? enemy.secondWarning ? [enemy.warning, enemy.secondWarning] : [enemy.warning] : [];
 const SPEAR_REACH = 6.6;
+const ARROW_HALF_WIDTH = 0.32;
+const VOLLEY_OFFSET = 1.1 + ARROW_HALF_WIDTH;
 const perpendicular = (p: Point): Point => ({ x: -p.z, z: p.x });
+const EXIT_AXES = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [-1, -1], [1, -1]]
+  .map(([x, z]) => unit({ x, z }));
 const inside = (p: Point, b: Stage['bounds']) => p.x >= b.left && p.x <= b.right && p.z >= b.north && p.z <= b.south;
 
 function inTrack(point: Point, origin: Point, direction: Point, reach: number, halfWidth: number, pad = 0) {
@@ -118,6 +135,8 @@ export class CourtyardBattle {
   private lastSpearTell = -Infinity;
   private lastSpearImpact = -Infinity;
   private firstSpearSeen = false;
+  private twinTurn: EnemyKind = 'long';
+  private twinReadyAt = 0;
 
   private readonly onResult?: (result: BattleResult) => void;
 
@@ -276,11 +295,13 @@ export class CourtyardBattle {
         radius: 0.8, reach: 6.5, damage: 69 * fracture / 100 });
       if (cast.kills - before >= 3 && linked(this.ranks, PAIRS[1])) {
         const priority = targets.find(e => e.kind !== 'soldier');
-        if (priority?.kind === 'spear' && priority.hp > 0) {
+        if (priority && priority.hp > 0 && !isBoss(priority.kind)) {
           priority.warning = null;
+          priority.secondWarning = undefined;
+          priority.chainVolley = false;
           priority.recovery = Math.max(priority.recovery, this.ms + 600);
           priority.recovering = true;
-        } else if (priority?.kind === 'general' && priority.hp > 0) {
+        } else if (priority && priority.hp > 0) {
           if (priority.recovering && priority.recovery > this.ms) priority.recovery += 200;
           else priority.extraRecovery = 200;
         }
@@ -300,7 +321,7 @@ export class CourtyardBattle {
   execute(chosen?: Enemy) {
     if (!this.canAct() || this.chargeAt !== null) return false;
     const available = chosen ? [] : this.enemies.filter(e => this.executable(e));
-    const enemy = chosen ?? available.find(e => e.kind === 'general') ?? this.nearest(available);
+    const enemy = chosen ?? available.find(e => isBoss(e.kind)) ?? this.nearest(available);
     if (!enemy || !this.enemies.includes(enemy) || !this.executable(enemy)) return false;
     const approach = unit(delta(enemy.pos, this.player));
     this.player = this.slide(this.player, add(enemy.pos, approach, -0.55));
@@ -387,22 +408,34 @@ export class CourtyardBattle {
       offset = { x: (Math.floor(lane / 2) - 1) * 0.96, z: (lane % 2) * 0.73 };
     }
     if (arrival.kind !== 'soldier') offset = { x: 0, z: 0 };
-    const preferred = anchors.map(anchor => this.bounded(add(anchor, offset)))
+    const preferred = [...anchors.map(anchor => this.bounded(add(anchor, offset))),
+      ...EXIT_AXES.map(axis => this.bounded(add(this.player, axis, 6)))]
       .filter(p => this.walkable(p) && length(delta(this.player, p)) >= 3);
-    return preferred.find(p => this.enemies.every(e => length(delta(e.pos, p)) > 0.52))
-      ?? preferred[0] ?? { x: this.stage.bounds.left + 0.5, z: this.stage.bounds.north + 0.5 };
+    return preferred.find(p => this.enemies.every(e => length(delta(e.pos, p)) > 0.52)) ?? preferred[0];
   }
 
   private spawn() {
     while (this.nextArrival && this.nextArrival.due <= this.ms && this.enemies.length < LIVE_LIMIT) {
-      const arrival = this.nextArrival;
-      const pos = this.spawnPosition(arrival);
-      this.enemies.push({
-        id: arrival.id, kind: arrival.kind, pos, facing: unit(delta(this.player, pos)), hp: arrival.hp, maxHp: arrival.hp,
-        recovery: this.ms + 450, markUntil: 0, markedAtHalf: false, warning: null, walking: true,
-      });
-      this.cursor++;
-      this.effect('dust', pos, 0.65);
+      const first = this.nextArrival;
+      const pair = first.kind === 'long' && this.arrivals[this.cursor + 1]?.kind === 'short';
+      if (pair && this.enemies.length > LIVE_LIMIT - 2) return;
+      const group = pair ? this.arrivals.slice(this.cursor, this.cursor + 2) : [first];
+      const units: Enemy[] = [];
+      for (const arrival of group) {
+        const pos = this.spawnPosition(arrival);
+        if (!pos) {
+          this.enemies.splice(this.enemies.length - units.length, units.length);
+          return;
+        }
+        const enemy = {
+          id: arrival.id, kind: arrival.kind, pos, facing: unit(delta(this.player, pos)), hp: arrival.hp, maxHp: arrival.hp,
+          recovery: this.ms + 450, markUntil: 0, markedAtHalf: false, warning: null, walking: true,
+        };
+        units.push(enemy);
+        this.enemies.push(enemy);
+      }
+      this.cursor += group.length;
+      for (const enemy of units) this.effect('dust', enemy.pos, 0.65);
     }
   }
 
@@ -425,7 +458,7 @@ export class CourtyardBattle {
       radius, direction: this.facing, degrees: 155 });
     this.autoHits++;
     if (this.autoHits % 5 === 0) {
-      const available = this.nearest(this.enemies.filter(e => e.kind !== 'general' && !this.marked(e)));
+      const available = this.nearest(this.enemies.filter(e => !isBoss(e.kind) && !this.marked(e)));
       if (available) available.markUntil = this.ms + MARK_MS;
     }
   }
@@ -444,17 +477,21 @@ export class CourtyardBattle {
     for (const enemy of targets) {
       const cracked = (enemy.crackedUntil ?? 0) > this.ms;
       const amount = cracked ? damage * (1 + cardValue(this.ranks, 'sigil') / 100) : damage;
-      this.damage(enemy, Math.max(1, Math.round(amount)), cast);
+      this.damage(enemy, Math.max(1, Math.round(amount)), cast, segment);
       if (enemy.hp === 0) continue;
       if (kind === 'auto' && damage === 31 && this.ranks.sigil) enemy.crackedUntil = this.ms + 2000;
-      if (enemy.kind !== 'general' && (kind === 'shock' || (kind === 'auto' && damage === 31))) {
+      if (!isBoss(enemy.kind) && (kind === 'shock' || (kind === 'auto' && damage === 31))) {
         enemy.pos = this.slide(enemy.pos, add(enemy.pos, unit(delta(enemy.pos, pos)), 0.85));
       }
     }
     return targets;
   }
 
-  private damage(enemy: Enemy, damage: number, cast: Cast) {
+  private damage(enemy: Enemy, damage: number, cast: Cast, segment?: Segment) {
+    if (enemy.kind === 'shield' && segment && segment.kind !== 'fracture' &&
+      dot(unit(delta(segment.pos, enemy.pos)), enemy.facing) >= 0.5 - 1e-8) {
+      damage = Math.max(1, Math.round(damage * 0.4));
+    }
     enemy.hp = Math.max(0, enemy.hp - damage);
     const killed = enemy.hp === 0;
     if (cast.kind !== 'shock') this.rage = Math.min(100, this.rage + 2 + (killed ? 7 : 0));
@@ -467,7 +504,16 @@ export class CourtyardBattle {
       }
       this.credits.push({ id: enemy.id, points: ENEMIES[enemy.kind].points, execution: cast.kind === 'execute' });
       this.enemies.splice(this.enemies.indexOf(enemy), 1);
-    } else if (!enemy.markedAtHalf && enemy.hp <= enemy.maxHp * (enemy.kind === 'general' ? 0.28 : 0.5)) {
+      if (isTwin(enemy.kind)) {
+        const survivor = this.enemies.find(e => isTwin(e.kind));
+        if (survivor) {
+          survivor.warning = null;
+          survivor.recovering = true;
+          survivor.recovery = this.twinReadyAt = this.ms + 1000;
+          this.twinTurn = survivor.kind;
+        }
+      }
+    } else if (!enemy.markedAtHalf && enemy.hp <= enemy.maxHp * (isBoss(enemy.kind) ? 0.28 : 0.5)) {
       enemy.markedAtHalf = true;
       if (!this.marked(enemy)) enemy.markUntil = this.ms + MARK_MS;
     }
@@ -479,6 +525,15 @@ export class CourtyardBattle {
       enemy.walking = false;
       const warning = enemy.warning;
       if (warning) {
+        if (warning.move === 'push' && this.ms - warning.start <= 300) {
+          const facing = unit(delta(this.player, enemy.pos));
+          const track = { ...warning, direction: facing };
+          const others = this.enemies.filter(e => e !== enemy && e.kind !== 'soldier');
+          if (length(facing) && this.hasExit([track], others)) {
+            enemy.facing = facing;
+            warning.direction = facing;
+          }
+        }
         if (warning.impact <= this.ms) this.land(enemy, warning);
         continue;
       }
@@ -490,11 +545,20 @@ export class CourtyardBattle {
         continue;
       }
       if (enemy.recovery > this.ms) continue;
+      if (enemy.kind === 'lord' && !enemy.opened && enemy.hp <= enemy.maxHp / 2) {
+        enemy.opened = true;
+        enemy.openingAt = this.ms;
+        enemy.recovery = this.ms + 1000;
+        enemy.volleyNext = false;
+        continue;
+      }
       enemy.recovering = false;
       const relative = delta(this.player, enemy.pos);
       const distance = length(relative);
       if (distance > 0.001) enemy.facing = unit(relative);
-      if (this.telegraph(enemy, distance)) continue;
+      const retreat = enemy.kind === 'bow' && this.enemies.length > 3 && distance < 3.1;
+      const canRetreat = retreat && length(delta(this.slide(enemy.pos, add(enemy.pos, enemy.facing, -0.2)), enemy.pos)) > 0.12;
+      if (!canRetreat && this.telegraph(enemy, distance)) continue;
       let repulsion: Point = { x: 0, z: 0 };
       for (const neighbor of this.enemies) {
         if (neighbor === enemy) continue;
@@ -502,9 +566,11 @@ export class CourtyardBattle {
         const spacing = length(apart);
         if (spacing < 0.72) repulsion = add(repulsion, spacing > 0.001 ? unit(apart) : {x: 1, z: 0}, 0.72 - spacing);
       }
-      const pursuit = distance > 0.81 ? enemy.facing : { x: 0, z: 0 };
+      const stand = enemy.kind === 'bow' && this.enemies.length > 3 && distance <= 7.1;
+      const pursuit = canRetreat ? add({ x: 0, z: 0 }, enemy.facing, -1)
+        : distance > 0.81 && !stand ? enemy.facing : { x: 0, z: 0 };
       const velocity = add(pursuit, repulsion, 1.28);
-      const speed = enemy.kind === 'general' ? 2.65 : enemy.kind === 'spear' ? 3.2 : this.enemies.length <= 3 ? 3.7 : 2.8;
+      const speed = isBoss(enemy.kind) ? 2.65 : enemy.kind === 'spear' ? 3.2 : this.enemies.length <= 3 ? 3.7 : 2.8;
       const next = this.slide(enemy.pos, add(enemy.pos, velocity, speed * STEP / 1000));
       enemy.walking = length(delta(next, enemy.pos)) > 0.002;
       enemy.pos = next;
@@ -515,11 +581,21 @@ export class CourtyardBattle {
     const rules = ENEMIES[enemy.kind];
     const isSpear = enemy.kind === 'spear';
     const isSoldier = enemy.kind === 'soldier';
-    const range = isSpear ? 5.7 : rules.radius - (isSoldier ? 0.18 : 0.4);
+    const volley = enemy.kind === 'captain' || (enemy.kind === 'lord' && enemy.volleyNext === true);
+    const combo = enemy.kind === 'lord' && enemy.opened && !volley;
+    const range = isSpear ? 5.7 : volley ? 7.8 : enemy.kind === 'bow' ? (this.enemies.length <= 3 ? 2.4 : 7.1)
+      : enemy.kind === 'shield' ? 2.15
+      : rules.radius - (isSoldier ? 0.18 : 0.4);
     if (distance > range || !this.clearPath(enemy.pos, this.player)) return false;
-    const live = this.enemies.filter(e => e.warning && (e.kind === 'soldier') === isSoldier);
-    if (live.length >= 2) return false;
+    if (isTwin(enemy.kind) && (enemy.kind !== this.twinTurn || this.ms < this.twinReadyAt)) return false;
+    const live = this.enemies.filter(e => e !== enemy && e.warning && (e.kind === 'soldier') === isSoldier);
+    const locked = live.some(e => e.chainVolley || e.warning?.move === 'volley');
+    if (locked || live.length + (volley || combo ? 2 : 1) > 2) return false;
+    if (isSoldier && this.enemies.some(e => e.kind === 'lord' && e.opened && e.openingAt! + 1000 > this.ms &&
+      length(delta(e.pos, this.player)) <= 4)) return false;
+    if (volley) return this.startVolley(enemy, live);
     const warning: Warning = { pos: { ...enemy.pos }, start: this.ms, impact: this.ms + rules.tell, radius: rules.radius };
+    if (isBoss(enemy.kind)) warning.move = 'sweep';
     if (isSpear) {
       if (this.ms - Math.max(this.lastSpearTell, this.lastSpearImpact - 200) < 700) return false;
       if (this.stage.number === 4 && !this.firstSpearSeen &&
@@ -536,35 +612,72 @@ export class CourtyardBattle {
         const exit = add(this.player, side, sign * 2.95);
         const strip = [-2, 0, 2].map(n => add(exit, direction, n));
         return this.clearPath(this.player, exit) && strip.every(p => this.walkable(p) &&
-          live.every(e => !this.threatens(e, e.warning!, p)));
+          live.every(e => warningsFor(e).every(tell => !this.threatens(tell, p))));
       });
       if (!exits) return false;
       this.lastSpearTell = this.ms;
       this.firstSpearSeen = true;
+    } else if (enemy.kind === 'bow' || enemy.kind === 'shield') {
+      warning.move = enemy.kind === 'bow' ? 'shot' : 'push';
+      warning.direction = enemy.facing;
+      warning.reach = warning.move === 'shot' ? distance + 1.8 : 2.5;
+      if (!this.hasExit([warning], live)) return false;
+    } else if (warning.move === 'sweep' && enemy.kind !== 'general') {
+      if (!this.hasExit([warning], live)) return false;
     }
+    enemy.chainVolley = combo;
     enemy.warning = warning;
     return true;
   }
 
-  private threatens(enemy: Enemy, warning: Warning, point: Point) {
+  private startVolley(enemy: Enemy, live: Enemy[], chained = false) {
+    const direction = length(enemy.facing) ? enemy.facing : { x: 0, z: 1 };
+    const side = perpendicular(direction);
+    const reversed = enemy.kind === 'captain' && enemy.hp < enemy.maxHp / 2;
+    const make = (sign: number, delay: number): Warning => ({
+      pos: add(enemy.pos, side, sign * VOLLEY_OFFSET), direction, reach: 10.4, move: 'volley',
+      radius: ARROW_HALF_WIDTH, start: this.ms, impact: this.ms + delay, damage: 18, reverse: reversed,
+    });
+    const first = make(reversed ? -1 : 1, 1000);
+    const second = make(reversed ? 1 : -1, 1450);
+    if (!chained && !this.hasExit([first, second], live)) return false;
+    enemy.warning = first;
+    enemy.secondWarning = second;
+    enemy.volleyNext = false;
+    return true;
+  }
+
+  private hasExit(planned: readonly Warning[], active: readonly Enemy[]) {
+    const tracks = [...planned, ...active.flatMap(warningsFor)];
+    return EXIT_AXES.some(axis => {
+      const exit = add(this.player, axis, 3.4);
+      const side = perpendicular(axis);
+      const a = add(exit, side, -2), b = add(exit, side, 2);
+      return this.clearPath(this.player, exit) && this.clearPath(a, b) &&
+        [a, add(exit, side, -1), exit, add(exit, side), b]
+          .every(p => tracks.every(tell => !this.threatens(tell, p)));
+    });
+  }
+
+  private threatens(warning: Warning, point: Point) {
     if (warning.direction && warning.reach !== undefined) {
       return inTrack(point, warning.pos, warning.direction, warning.reach, warning.radius, PLAYER_RADIUS);
     }
-    return length(delta(point, warning.pos)) <= warning.radius + (enemy.kind === 'general' ? PLAYER_RADIUS : 0);
+    return length(delta(point, warning.pos)) <= warning.radius + (warning.move === 'sweep' ? PLAYER_RADIUS : 0);
   }
 
   private land(enemy: Enemy, warning: Warning) {
     if (this.ms >= this.invulnerableUntil) {
       if (this.rolling) {
         const window = this.orders.includes('perfect') ? 220 : 150;
-        if (this.ms - this.rolling.start <= window && this.threatens(enemy, warning, this.rolling.origin)) {
+        if (this.ms - this.rolling.start <= window && this.threatens(warning, this.rolling.origin)) {
           this.score.dodge(this.ms);
           this.ironShield = cardValue(this.ranks, 'armor');
           this.ironUntil = this.ms + 3000;
           this.effect('dodge', this.player, 1);
         }
-      } else if (this.threatens(enemy, warning, this.player) && this.clearPath(warning.pos, this.player)) {
-        const damage = ENEMIES[enemy.kind].damage;
+      } else if (this.threatens(warning, this.player) && this.clearPath(warning.pos, this.player)) {
+        const damage = enemyDamage(enemy.kind, this.stage.endless, warning.damage);
         const fromOpening = Math.min(this.openingShield, damage);
         const fromIron = Math.min(this.armorShield, damage - fromOpening);
         this.openingShield -= fromOpening;
@@ -578,15 +691,34 @@ export class CourtyardBattle {
         if (this.health === 0) this.settle('lost');
       }
     }
-    if (warning.direction && warning.reach !== undefined) {
-      this.lastSpearImpact = this.ms;
-      enemy.dash = { from: warning.pos, to: add(warning.pos, warning.direction, warning.reach), start: this.ms };
+    if ((enemy.kind === 'spear' || warning.move === 'push') && warning.direction && warning.reach !== undefined) {
+      if (enemy.kind === 'spear') this.lastSpearImpact = this.ms;
+      const target = add(warning.pos, warning.direction, warning.move === 'push' ? 1.06 : warning.reach);
+      enemy.dash = { from: warning.pos, to: this.slide(warning.pos, target), start: this.ms };
+    }
+    enemy.lastWarning = warning;
+    if (enemy.secondWarning) {
+      enemy.warning = enemy.secondWarning;
+      enemy.secondWarning = undefined;
+      return;
+    }
+    if (warning.move === 'sweep' && enemy.chainVolley && this.phase === 'battle') {
+      this.startVolley(enemy, [], true);
+      return;
     }
     enemy.warning = null;
     enemy.recovering = true;
-    enemy.recovery = this.ms + ENEMIES[enemy.kind].recovery + (enemy.extraRecovery ?? 0);
+    enemy.recovery = this.ms + (enemy.kind === 'lord' && enemy.opened ? 1800 : ENEMIES[enemy.kind].recovery) +
+      (enemy.extraRecovery ?? 0);
+    enemy.chainVolley = false;
     enemy.extraRecovery = 0;
-    if (enemy.kind === 'general' && enemy.markedAtHalf && !this.marked(enemy)) {
+    if (enemy.kind === 'lord') enemy.volleyNext = !enemy.opened && warning.move === 'sweep';
+    if (isTwin(enemy.kind)) {
+      const other = this.enemies.find(e => e !== enemy && isTwin(e.kind));
+      this.twinTurn = other?.kind ?? enemy.kind;
+      this.twinReadyAt = this.ms + 300;
+    }
+    if (isBoss(enemy.kind) && enemy.markedAtHalf && !this.marked(enemy)) {
       enemy.markUntil = this.ms + MARK_MS;
     }
   }
@@ -598,7 +730,7 @@ export class CourtyardBattle {
     this.credits.length = 0;
     if (this.phase === 'battle' && this.ms >= MINIMUM_MS && this.pending === 0 && this.enemies.length === 0) {
       this.readyAt = { crescent: 0, roll: 0, charge: 0 };
-      if (this.arrivals.some(e => e.kind === 'general')) this.health = Math.min(100, this.health + 20);
+      if (this.arrivals.some(e => isBoss(e.kind))) this.health = Math.min(100, this.health + 20);
       this.score.finish(this.stage.number);
       this.settle('won');
     }
@@ -619,4 +751,8 @@ export class CourtyardBattle {
   private effect(kind: EffectKind, pos: Point, radius: number, direction = this.facing, amount?: number) {
     this.effects.push({ kind, at: this.ms, pos: { ...pos }, radius, angle: Math.atan2(direction.z, direction.x), amount });
   }
+}
+
+export function enemyDamage(kind: EnemyKind, layer = 0, base: number = ENEMIES[kind].damage) {
+  return kind === 'soldier' ? base : Math.round(base * (1000 + 35 * layer) / 1000);
 }

@@ -84,7 +84,11 @@ async function assemble(archive, output) {
       await writeFile(join(game, name), file.replace(/(from '\.\/[^']+)\.ts'/g, "$1'"));
     }
     const entry = await readFile(join(workspace, 'creator', 'CourtyardEntry.ts'), 'utf8');
-    await writeFile(join(src, 'CourtyardEntry.ts'), entry.replace(/(from ')\.\.\/game\/([^']+)\.ts'/g, "$1./game/$2'"));
+    await writeFile(join(src, 'CourtyardEntry.ts'), entry.replace(/(from ')\.\.\/game\/([^']+)\.ts'/g, "$1./game/$2'")
+      .replace(/(from ')\.\.\/enemy-atlas\/assets\/Atlas\/([^']+)\.ts'/g, "$1../Atlas/$2'"));
+    const atlas = join(workspace, 'enemy-atlas', 'assets', 'Atlas');
+    await cp(atlas, join(assets, 'Atlas'), { recursive: true, errorOnExist: true, force: false });
+    await cp(atlas + '.meta', join(assets, 'Atlas.meta'), { errorOnExist: true, force: false });
     await json(join(src, 'CourtyardEntry.ts.meta'), {
       ver: '4.0.24', importer: 'typescript', imported: true, uuid: SCRIPT_UUID, files: [], subMetas: {}, userData: {},
     });

@@ -11,6 +11,7 @@ export interface Stance {
   x?: number
   z?: number
   yaw?: number
+  translate?: boolean
 }
 function pivot(parent: Pose, origin: V, x: number, y: number, z: number) {
   return joint(joint(parent, origin, turn(x, y, z)), mul(origin, -1))
@@ -39,7 +40,7 @@ export function carve(role: Role) {
     40,
     5,
   )
-  function sample({ t, cue, open = 0, idle = false, x = 0, z = 0, yaw = 0 }: Stance) {
+  function sample({ t, cue, open = 0, idle = false, x = 0, z = 0, yaw = 0, translate = true }: Stance) {
     const out: Part[] = []
     const emit = (m: Ink, a: Pose) => out.push(part(m, a))
     const move = cue?.move,
@@ -62,7 +63,7 @@ export function carve(role: Role) {
     const sway = idle ? 0 : Math.sin((t * Math.PI * 2) / 1.4)
     const pace = twin && !idle ? 0.08 * breath : 0
     const scale = heights[role]
-    const root = pose([x + pace, 0, z + step], turn(0, yaw), scale)
+    const root = pose([x + pace, 0, z + (translate ? step : 0)], turn(0, yaw), scale)
     const lean =
       (bow ? 7 : 0) +
       breath * 0.6 +

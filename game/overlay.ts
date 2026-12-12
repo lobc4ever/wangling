@@ -1,4 +1,4 @@
-import { markHeight } from './battle.ts';
+import { markHeight, warningsFor } from './battle.ts';
 import type { Effect, Enemy, Warning } from './battle.ts';
 import { CARDS, linked, ORDERS, PAIRS } from './cards.ts';
 import { draftBoxes, draftConfirm, executeBox, modalButton, pauseBox, shockBox, turnBox } from './controls.ts';
@@ -6,7 +6,7 @@ import type { Box, CourtyardRun } from './controls.ts';
 import { add, clamp, HEIGHT, WIDTH } from './field.ts';
 import type { Point, ScreenPoint } from './field.ts';
 import { CHAIN_MS, multiplier } from './score.ts';
-import { ENEMIES } from './waves.ts';
+import { ENEMIES, isBoss, isTwin, MINIMUM_MS } from './waves.ts';
 
 export interface Painting {
   rect(box: Box, color: string, radius?: number): void;
@@ -93,7 +93,9 @@ function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning) {
   const marker = tell.direction ? add(tell.pos, tell.direction, (tell.reach ?? 0) * 0.5) : tell.pos;
   const pt = run.camera.project(marker);
   if (pt.x < 34 || pt.x > WIDTH - 34 || pt.y < 120 || pt.y > 518) {
-    edgeCue(p, pt, ENEMIES[enemy.kind].name + (enemy.kind === 'spear' ? '突进' : '将袭'));
+    const label = tell.move === 'volley' ? '重箭' : tell.move === 'shot' ? '箭线' : tell.move === 'push' ? '前压'
+      : enemy.kind === 'spear' ? '突进' : '横扫';
+    edgeCue(p, pt, ENEMIES[enemy.kind].name + label);
   }
   const outlined = (points: ScreenPoint[], closed = false, heavy = 6) => {
     p.path(points, INK, heavy, closed);
@@ -105,6 +107,17 @@ function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning) {
     const tip = add(tell.pos, along, tell.reach);
     const ends = add(tip, along, -0.5);
     const project = (point: Point) => run.camera.project(point, 0.08);
+    if (tell.move === 'shot' || tell.move === 'volley') {
+      const gap = 0.62 * (1 - progress);
+      for (let i = 0; i < tell.reach; i += 0.85) {
+        const a = add(tell.pos, along, i);
+        const b = add(tell.pos, along, Math.min(tell.reach, i + 0.85 - gap));
+        for (const sign of [-1, 1]) {
+          outlined([add(a, side, sign * tell.radius), add(b, side, sign * tell.radius)].map(project), false, 4);
+        }
+      }
+      return;
+    }
     outlined([add(tell.pos, side, -tell.radius), add(ends, side, -tell.radius), tip,
       add(ends, side, tell.radius), add(tell.pos, side, tell.radius)].map(project));
     for (let distance = 0.65 + progress * 0.65; distance < tell.reach - 0.15; distance += 1) {
@@ -115,7 +128,7 @@ function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning) {
     return;
   }
 
-  if (enemy.kind === 'general') {
+  if (isBoss(enemy.kind)) {
     const teeth = Array.from({ length: 64 }, (_, i) => {
       const angle = i * Math.PI / 32;
       const radius = tell.radius - (i % 4 === 1 || i % 4 === 2 ? 0.18 : 0);
@@ -130,7 +143,7 @@ function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning) {
       p.path(strip, '#22282855', 1.2);
     }
   } else outlined(arc(run, tell.pos, tell.radius), true, 4);
-  outlined(arc(run, tell.pos, tell.radius * (1 - 0.7 * progress)), true, enemy.kind === 'general' ? 4 : 2);
+  outlined(arc(run, tell.pos, tell.radius * (1 - 0.7 * progress)), true, isBoss(enemy.kind) ? 4 : 2);
 }
 
 function field(p: Painting, run: CourtyardRun) {
@@ -142,15 +155,23 @@ function field(p: Painting, run: CourtyardRun) {
     ].map(c => run.camera.project(c));
     p.path(bound, '#fcfcf389', 1.2, true);
   }
-  if (battle.stage.number === 5 && battle.ms >= 57_500 && battle.ms < 60_000) {
-    const center = { x: 0, z: -8.6 };
-    p.path(arc(run, center, 5.34), '#1e2424b0', 5, true);
-    p.path(arc(run, center, 5.34 * (60_000 - battle.ms) / 2500), WHITE, 1.7, true);
+  if (battle.ms >= MINIMUM_MS - 2500 && battle.ms < MINIMUM_MS) {
+    for (const arrival of battle.arrivals.filter(a => isBoss(a.kind))) {
+      const center = battle.stage.routes[arrival.route][0];
+      const radius = isTwin(arrival.kind) ? 2.8 : 5.34;
+      p.path(arc(run, center, radius), '#1e2424b0', 4, true);
+      p.path(arc(run, center, radius * (MINIMUM_MS - battle.ms) / 2500), WHITE, 1.7, true);
+    }
   }
 
   for (const e of battle.effects) effect(p, run, e);
   for (const enemy of battle.enemies) {
-    if (enemy.warning) warning(p, run, enemy, enemy.warning);
+    for (const tell of warningsFor(enemy)) warning(p, run, enemy, tell);
+    if (isTwin(enemy.kind) && enemy.warning) {
+      const foot = run.camera.project(enemy.pos);
+      p.path([{ x: foot.x - 11, y: foot.y + 4 }, { x: foot.x + 11, y: foot.y + 4 }], INK, 6);
+      p.path([{ x: foot.x - 8, y: foot.y + 4 }, { x: foot.x + 8, y: foot.y + 4 }], WHITE, 1.5);
+    }
     const pt = run.camera.project(enemy.pos, markHeight(enemy.kind));
     if (battle.marked(enemy)) {
       const size = battle.executable(enemy) ? 11 : 8;
@@ -208,7 +229,13 @@ function hud(p: Painting, run: CourtyardRun) {
   p.rect({ x: 25, y: 24, w: 29, h: 29 }, '#eef1e52a', 5);
   p.text('↻', 39.5, 37, 22, WHITE, 'center');
   p.text('转镜', 39.5, 60, 9, DIM, 'center');
-  p.text('第 ' + b.stage.number + ' 关  ' + b.stage.name, 67, 37, 17, WHITE);
+  const title = b.stage.endless ? '余阵 ' + b.stage.endless + ' 层 · 第 ' + b.stage.number + ' 关'
+    : '第 ' + b.stage.number + ' 关  ' + b.stage.name;
+  p.text(title, 67, 37, 17, WHITE);
+  const bosses = b.enemies.filter(e => isBoss(e.kind));
+  const chapter = b.stage.chapter ?? '初渡';
+  p.text(bosses.length ? bosses.map(e => ENEMIES[e.kind].name + ' ' + e.hp).join('  ·  ') : chapter + ' · ' + b.stage.name,
+    67, 58, 11, PALE);
   p.text(time(b.ms), 330, 37, 18, WHITE, 'right');
   p.text('气血', 26, 80, 11, PALE);
   p.rect({ x: 59, y: 78, w: 132, h: 5 }, TRACK, 2);
@@ -250,7 +277,15 @@ function draft(p: Painting, run: CourtyardRun) {
   const options = run.offer!;
   const b = run.battle;
   p.rect({ x: 0, y: 0, w: WIDTH, h: HEIGHT }, '#17201fe8');
-  p.text(b.stage.name + ' · 已清场', 26, 45, 14, PALE);
+  const passage = { 5: '初渡 · 第一册', 10: '回声 · 第二册', 15: '同袍 · 第三册', 20: '四册已合，雁渡天明' } as Record<number, string>;
+  p.text(passage[b.stage.number] ?? b.stage.name + ' · 已清场', 26, 45, 14, PALE);
+  if (b.stage.number === 20) {
+    for (const [x, y] of [[284, 38], [313, 55]]) {
+      p.path([{ x: x - 14, y: y - 7 }, { x: x - 4, y }, { x, y: y + 5 },
+        { x: x + 4, y }, { x: x + 15, y: y - 8 }], PALE, 3);
+    }
+    p.text('择艺后进入余阵', 333, 89, 12, WHITE, 'right');
+  }
   p.text('择艺', 24, 81, 32, WHITE);
   p.text('气血 ' + b.health + '  ·  怒气 ' + b.rage + '  ·  总分 ' + run.total.toLocaleString('zh-CN'), 27, 119, 12, PALE);
   options.forEach((pick, index) => {
@@ -299,7 +334,7 @@ function modal(p: Painting, run: CourtyardRun) {
   const card = { x: 36, y: 130, w: 288, h: 396 };
   p.rect(card, WHITE, 14);
   p.text('雁津关 · 山河卷', WIDTH / 2, 162, 13, '#505b57', 'center');
-  const title = b.phase === 'ready' ? b.stage.name : b.phase === 'paused' ? '暂歇' : b.phase === 'won' ? '初渡已通' : '行者倒地';
+  const title = b.phase === 'ready' ? b.stage.name : b.phase === 'paused' ? '暂歇' : b.phase === 'won' ? '本卷已通' : '行者倒地';
   p.text(title, WIDTH / 2, 207, 32, INK, 'center');
   p.rect({ x: 78, y: 239, w: 204, h: 1 }, '#88928b7a');
 

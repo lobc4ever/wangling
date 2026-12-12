@@ -7,9 +7,12 @@ import { ELEVATION, HEIGHT, METRE, portrait, WIDTH } from '../game/field.ts';
 import type { Point } from '../game/field.ts';
 import { paintBattle } from '../game/overlay.ts';
 import type { Painting } from '../game/overlay.ts';
-import { enemyPose, heroPose } from '../game/pose.ts';
+import { atlasMotion, enemyPose, heroPose } from '../game/pose.ts';
 import type { Pose } from '../game/pose.ts';
-import type { EnemyKind } from '../game/waves.ts';
+import { isAtlasEnemy } from '../game/waves.ts';
+import type { ClassicEnemy, EnemyKind } from '../game/waves.ts';
+import { carve } from '../enemy-atlas/assets/Atlas/Actor.ts';
+import { InkRenderer } from '../enemy-atlas/assets/Atlas/AtlasView.ts';
 
 const { ccclass } = _decorator;
 const COLOR_CACHE = new Map<string, Color>();
@@ -104,7 +107,7 @@ export class CourtyardEntry extends Component {
     onFinish: result => this.node.emit('volume-result', result),
   });
   private hero!: Node;
-  private templates!: Record<EnemyKind, Node>;
+  private templates!: Record<ClassicEnemy, Node>;
   private ground: Node[] = [];
   private actors!: Node;
   private hudNode!: Node;
@@ -113,8 +116,8 @@ export class CourtyardEntry extends Component {
   private battleCamera!: Camera;
   private displayCamera!: Camera;
   private paint!: GraphicsPainting;
-  private units = new Map<number, { node: Node; kind: EnemyKind }>();
-  private pool: Record<EnemyKind, Node[]> = { soldier: [], spear: [], general: [] };
+  private units = new Map<number, CreatorUnit>();
+  private pool = new Map<EnemyKind, CreatorUnit[]>();
   private previous: CourtyardRun['battle'] | null = null;
   private previousWidth = 0;
   private previousHeight = 0;
@@ -193,6 +196,8 @@ export class CourtyardEntry extends Component {
   }
 
   onDestroy() {
+    for (const unit of this.units.values()) unit.ink?.dispose();
+    for (const units of this.pool.values()) for (const unit of units) unit.ink?.dispose();
     for (const node of [this.hudNode, this.actors, this.displayNode, this.barsNode]) {
       if (node?.isValid) node.destroy();
     }
@@ -272,7 +277,9 @@ export class CourtyardEntry extends Component {
     for (const [id, unit] of this.units) {
       if (b !== this.previous || !b.enemies.some(e => e.id === id)) {
         unit.node.active = false;
-        this.pool[unit.kind].push(unit.node);
+        const pool = this.pool.get(unit.kind) ?? [];
+        pool.push(unit);
+        this.pool.set(unit.kind, pool);
         this.units.delete(id);
       }
     }
@@ -281,17 +288,37 @@ export class CourtyardEntry extends Component {
     for (const e of b.enemies) {
       let unit = this.units.get(e.id);
       if (!unit) {
-        const node = this.pool[e.kind].pop() ?? instantiate(this.templates[e.kind]);
-        if (node.parent !== this.actors) this.actors.addChild(node);
-        node.active = true;
-        unit = { node, kind: e.kind };
+        unit = this.pool.get(e.kind)?.pop() ?? this.createUnit(e.kind);
+        unit.node.active = true;
         this.units.set(e.id, unit);
       }
-      pose(unit.node, e.pos, e.facing, enemyPose(e, b.ms));
+      if (unit.ink && unit.actor) {
+        unit.node.setPosition(e.pos.x, 0, e.pos.z);
+        unit.node.setRotationFromEuler(0, Math.atan2(e.facing.x, e.facing.z) * toDegrees, 0);
+        unit.ink.show(unit.actor.sample(atlasMotion(e, unit.actor.role, b.ms)));
+      } else pose(unit.node, e.pos, e.facing, enemyPose(e, b.ms));
     }
 
     this.paint.begin();
     paintBattle(this.paint, this.run);
     this.paint.end();
   }
+
+  private createUnit(kind: EnemyKind): CreatorUnit {
+    if (isAtlasEnemy(kind)) {
+      const node = new Node(kind);
+      this.actors.addChild(node);
+      return { node, kind, ink: new InkRenderer(node), actor: carve(kind) };
+    }
+    const node = instantiate(this.templates[kind]);
+    this.actors.addChild(node);
+    return { node, kind };
+  }
+}
+
+interface CreatorUnit {
+  node: Node;
+  kind: EnemyKind;
+  ink?: InkRenderer;
+  actor?: ReturnType<typeof carve>;
 }

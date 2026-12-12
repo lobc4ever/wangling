@@ -3,10 +3,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { CourtyardRun } from '../../game/controls.ts';
 import { ELEVATION, HEIGHT, METRE, WIDTH } from '../../game/field.ts';
 import type { Point } from '../../game/field.ts';
-import { enemyPose, heroPose } from '../../game/pose.ts';
+import { atlasMotion, enemyPose, heroPose } from '../../game/pose.ts';
 import type { Pose } from '../../game/pose.ts';
-import { FIRST_VOLUME } from '../../game/waves.ts';
-import type { EnemyKind } from '../../game/waves.ts';
+import { FIRST_VOLUME, isAtlasEnemy } from '../../game/waves.ts';
+import type { AtlasEnemy, ClassicEnemy, EnemyKind } from '../../game/waves.ts';
+import type { Enemy } from '../../game/battle.ts';
+import { carve } from '../../enemy-atlas/assets/Atlas/Actor.ts';
+import type { Ink } from '../../enemy-atlas/assets/Atlas/Ink.ts';
 
 const color = (value: number) => new T.MeshBasicMaterial({ color: value });
 const ink = color(0x28302f);
@@ -116,7 +119,8 @@ function placeholderStage(number: number) {
   return group;
 }
 
-type Unit = { kind: EnemyKind; object: T.Group; right?: T.Object3D; left?: T.Object3D; arm?: T.Object3D; saber?: T.Object3D };
+type Unit = { kind: EnemyKind; object: T.Group; right?: T.Object3D; left?: T.Object3D;
+  arm?: T.Object3D; saber?: T.Object3D; animate?: (enemy: Enemy, ms: number) => void };
 function makeUnit(model: T.Group, scale: number, kind: EnemyKind = 'soldier'): Unit {
   const object = model.clone(true);
   object.scale.setScalar(scale);
@@ -146,7 +150,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
   const camera = new T.OrthographicCamera(-WIDTH / METRE / 2, WIDTH / METRE / 2, HEIGHT / METRE / 2, -HEIGHT / METRE / 2, 0.03, 130);
   const grounds = new Map<string, T.Group>();
   let heroModel = placeholder(true);
-  const models: Record<EnemyKind, T.Group> = {
+  const models: Record<ClassicEnemy, T.Group> = {
     soldier: placeholder(false), spear: placeholder(false, 'spear'), general: placeholder(false, 'general'),
   };
   let source = 'placeholder';
@@ -173,9 +177,42 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
   const hero = makeUnit(heroModel, 0.68);
   scene.add(hero.object);
   const enemies = new Map<number, Unit>();
-  const pool: Record<EnemyKind, Unit[]> = { soldier: [], spear: [], general: [] };
+  const pool = new Map<EnemyKind, Unit[]>();
+  const actors = new Map<AtlasEnemy, ReturnType<typeof carve>>();
+  const meshes = new Map<Ink, T.BufferGeometry>();
+  const wash = new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide });
   let previous: CourtyardRun['battle'] | null = null;
   let width = 0, height = 0;
+
+  function createUnit(kind: EnemyKind): Unit {
+    if (!isAtlasEnemy(kind)) return makeUnit(models[kind], scale[kind], kind);
+    const actor = actors.get(kind) ?? carve(kind);
+    actors.set(kind, actor);
+    const object = new T.Group();
+    return { kind, object, animate(enemy, ms) {
+      object.position.set(enemy.pos.x, 0, enemy.pos.z);
+      object.rotation.y = Math.atan2(enemy.facing.x, enemy.facing.z);
+      const parts = actor.sample(atlasMotion(enemy, kind, ms));
+      for (const [i, { mesh, transform }] of parts.entries()) {
+        let geometry = meshes.get(mesh);
+        if (!geometry) {
+          geometry = new T.BufferGeometry();
+          geometry.setAttribute('position', new T.Float32BufferAttribute(mesh.positions, 3));
+          geometry.setAttribute('color', new T.Float32BufferAttribute(mesh.colors, 4));
+          geometry.setIndex(mesh.indices);
+          meshes.set(mesh, geometry);
+        }
+        const part = (object.children[i] as T.Mesh | undefined) ?? new T.Mesh(geometry, wash);
+        if (!part.parent) object.add(part);
+        part.geometry = geometry;
+        part.position.set(...transform.p);
+        part.quaternion.set(...transform.q);
+        part.scale.set(...transform.s);
+        part.visible = true;
+      }
+      for (const unused of object.children.slice(parts.length)) unused.visible = false;
+    } };
+  }
 
   return {
     source,
@@ -203,7 +240,9 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       for (const [id, enemy] of enemies) {
         if (previous !== b || !b.enemies.some(e => e.id === id)) {
           scene.remove(enemy.object);
-          pool[enemy.kind].push(enemy);
+          const group = pool.get(enemy.kind) ?? [];
+          group.push(enemy);
+          pool.set(enemy.kind, group);
           enemies.delete(id);
         }
       }
@@ -211,11 +250,12 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       for (const e of b.enemies) {
         let enemy = enemies.get(e.id);
         if (!enemy) {
-          enemy = pool[e.kind].pop() ?? makeUnit(models[e.kind], scale[e.kind], e.kind);
+          enemy = pool.get(e.kind)?.pop() ?? createUnit(e.kind);
           enemies.set(e.id, enemy);
           scene.add(enemy.object);
         }
-        pose(enemy, e.pos, e.facing, enemyPose(e, b.ms));
+        if (enemy.animate) enemy.animate(e, b.ms);
+        else pose(enemy, e.pos, e.facing, enemyPose(e, b.ms));
       }
       renderer.render(scene, camera);
     },

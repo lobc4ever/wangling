@@ -6,12 +6,26 @@ export const TARGET_MS = 65_000;
 export const LIVE_LIMIT = 24;
 export const TROOP_COUNT = 66;
 
-export type EnemyKind = 'soldier' | 'spear' | 'general';
+export type AtlasEnemy = 'bow' | 'shield' | 'captain' | 'long' | 'short' | 'lord';
+export type EnemyKind = 'soldier' | 'spear' | 'general' | AtlasEnemy;
+export type ClassicEnemy = Exclude<EnemyKind, AtlasEnemy>;
 export const ENEMIES = {
   soldier: { name: '骨卒', hp: 13, damage: 4, points: 10, tell: 650, recovery: 700, radius: 1.15 },
   spear: { name: '枪卫', hp: 110, damage: 14, points: 80, tell: 900, recovery: 1100, radius: 0.6 },
   general: { name: '骨将', hp: 480, damage: 20, points: 500, tell: 1150, recovery: 1450, radius: 3.6 },
+  bow: { name: '弓手', hp: 68, damage: 10, points: 80, tell: 1100, recovery: 1200, radius: 0.32 },
+  shield: { name: '盾卫', hp: 140, damage: 12, points: 80, tell: 900, recovery: 1000, radius: 0.65 },
+  captain: { name: '关弩校尉', hp: 620, damage: 18, points: 500, tell: 1450, recovery: 1600, radius: 0.32 },
+  long: { name: '长旗骨将', hp: 440, damage: 18, points: 500, tell: 1100, recovery: 1500, radius: 3.6 },
+  short: { name: '短旗骨将', hp: 440, damage: 18, points: 500, tell: 1100, recovery: 1500, radius: 3.6 },
+  lord: { name: '雁津守将', hp: 960, damage: 24, points: 500, tell: 1200, recovery: 1400, radius: 4 },
 } as const;
+
+export const isBoss = (kind: EnemyKind) => ENEMIES[kind].points === 500;
+export const isTwin = (kind: EnemyKind) => kind === 'long' || kind === 'short';
+export function isAtlasEnemy(kind: EnemyKind): kind is AtlasEnemy {
+  return kind !== 'soldier' && kind !== 'spear' && kind !== 'general';
+}
 
 export interface Arrival {
   id: number;
@@ -35,6 +49,8 @@ export interface Stage {
   routes: readonly (readonly Point[])[];
   troops: readonly [number, number, number];
   targetMs: number;
+  chapter?: string;
+  endless?: number;
   elites?: readonly { kind: Exclude<EnemyKind, 'soldier'>; due: number; route: number }[];
 }
 
@@ -85,11 +101,90 @@ export const FIRST_VOLUME: readonly Stage[] = [
   },
 ];
 
+type Elite = 'spear' | 'bow' | 'shield';
+type Boss = 'general' | 'captain' | 'long' | 'short' | 'lord';
+type Batches = readonly [readonly Elite[], readonly Elite[], readonly Elite[]];
+
+function formation(base: Stage, batches: Batches, bosses: readonly Boss[], mirror = false, endless = false) {
+  const { left, right, north, south } = base.bounds;
+  const routes = [...base.routes.map(route => route.map(p => mirror ? { x: -p.x, z: p.z } : p))];
+  function entry(x: number, z: number, alternate: number) {
+    const route = routes.length;
+    const side = mirror ? -1 : 1;
+    routes.push([point(x * side, z), point(-x * side, alternate), point(x * side, south - 2)]);
+    return route;
+  }
+  const edges = [entry(left + 2, north + 7, south - 6), entry(right - 2, north + 9, south - 7),
+    entry(left + 2, south - 5, north + 7), entry(right - 2, south - 5, north + 9)];
+  const offset = Math.floor((base.number - 1) / 5);
+  const elites: NonNullable<Stage['elites']>[number][] = [];
+  for (const [batch, kinds] of batches.entries()) {
+    const ordered = endless && base.number === 16 ? [...kinds].reverse() : kinds;
+    for (const [i, kind] of ordered.entries()) {
+      const side = (offset + batch + i) % 2;
+      const far = kind === 'bow' && (batch > 0 || i > 0);
+      elites.push({ kind, due: 20_000 * batch + 2000 + i * 5000, route: edges[side + (far ? 2 : 0)] });
+    }
+  }
+  for (const kind of bosses) {
+    const x = kind === 'long' ? -3.6 : kind === 'short' ? 3.6 : 0;
+    elites.push({ kind, due: MINIMUM_MS, route: entry(x, -8.6, 7) });
+  }
+  return { routes, elites };
+}
+
+function stage(number: number, chapter: string, troops: Stage['troops'], target: number,
+  batches: Batches, hint: string, bosses: readonly Boss[] = []): Stage {
+  const base = FIRST_VOLUME[(number - 1) % 5];
+  const layout = { ...base, number };
+  return { ...layout, ...formation(layout, batches, bosses), chapter, troops, targetMs: target * 1000, hint };
+}
+
+export const CAMPAIGN: readonly Stage[] = [
+  ...FIRST_VOLUME,
+  stage(6, '回声', [28, 28, 32], 66, [['bow'], ['bow'], []], '引箭向水边，再从沙地切近'),
+  stage(7, '回声', [30, 30, 30], 67, [['shield'], ['bow'], ['bow']], '斜退引盾转身，回切弓手'),
+  stage(8, '回声', [32, 28, 32], 68, [['spear'], ['spear', 'bow'], ['bow']], '顺竹篱走，踏出林口再追弓'),
+  stage(9, '回声', [34, 30, 34], 69, [['shield'], ['shield', 'spear'], ['spear']], '沿浅水绕半环，等侧枪入水'),
+  stage(10, '回声', [32, 32, 32], 80, [['shield'], ['bow'], ['bow']], '两道箭线之间留有退路', ['captain']),
+  stage(11, '同袍', [34, 34, 42], 67, [['shield', 'shield'], ['bow', 'bow'], []], '把双盾引到桥脚，沿岸追弓'),
+  stage(12, '同袍', [36, 36, 40], 68, [['spear', 'bow'], ['spear', 'spear'], ['bow']], '同侧引轨，等第二枪落空再切回'),
+  stage(13, '同袍', [38, 38, 42], 69, [['shield', 'bow'], ['shield', 'bow'], ['shield']], '在竹篱侧口蓄力，等后排露出'),
+  stage(14, '同袍', [40, 40, 40], 70, [['spear', 'bow'], ['spear', 'bow'], ['spear', 'bow']], '走出第一线，把翻滚留给第二线'),
+  stage(15, '同袍', [39, 39, 40], 85, [['spear'], ['spear'], []], '看清举刃的旗，趁另一位收招回切', ['long', 'short']),
+  stage(16, '归雁', [40, 40, 44], 68, [['shield', 'bow', 'spear'], ['shield', 'bow', 'spear'], ['shield', 'bow']], '先冲出兵少的一侧，把追兵引到岸边'),
+  stage(17, '归雁', [42, 42, 46], 69, [['spear', 'spear', 'bow'], ['spear', 'bow', 'bow'], ['spear', 'bow']], '贴亭反切，留翻滚追后排'),
+  stage(18, '归雁', [44, 44, 44], 70, [['shield', 'spear', 'bow'], ['shield', 'shield', 'spear'], ['shield', 'spear', 'bow']], '等盾转身，再换到另一处林口'),
+  stage(19, '归雁', [46, 42, 46], 71, [['shield', 'shield', 'bow'], ['shield', 'bow', 'bow', 'spear'], ['shield', 'spear', 'bow']], '让开中线，走浅水左侧的大弧'),
+  stage(20, '归雁', [48, 48, 48], 90, [['shield', 'bow', 'spear'], ['shield', 'bow', 'spear'], []], '先解两翼，留翻滚避守将第二招', ['lord']),
+];
+
+const ENDLESS_BOSSES: readonly (readonly Boss[])[] = [['general'], ['captain'], ['long', 'short'], ['lord']];
+
+export function endlessStage(layer: number): Stage {
+  if (!Number.isSafeInteger(layer) || layer < 1) throw new RangeError('无尽层数必须为正整数');
+  const slot = (layer - 1) % 5;
+  const lap = Math.floor((layer - 1) / 5);
+  const source = CAMPAIGN[15 + slot];
+  const bosses = slot === 4 ? ENDLESS_BOSSES[lap % ENDLESS_BOSSES.length] : [];
+  const batches: [Elite[], Elite[], Elite[]] = [[], [], []];
+  for (const { due, kind } of source.elites ?? []) {
+    if (kind === 'spear' || kind === 'bow' || kind === 'shield') batches[Math.floor(due / 20_000)].push(kind);
+  }
+  const budget = Math.min(180 + 6 * layer, 240);
+  const troops = budget - batches.flat().length * 4 - bosses.length * 12;
+  const perBatch = Math.floor(troops / 3);
+  const batchSize = (i: number) => perBatch + Number(i < troops % 3);
+  const base = { ...source, routes: FIRST_VOLUME[slot].routes };
+  return { ...base, ...formation(base, batches, bosses, lap % 2 === 1, true), number: 20 + layer, endless: layer,
+    chapter: '余阵', troops: [batchSize(0), batchSize(1), batchSize(2)], targetMs: bosses.length ? 90_000 : 72_000 };
+}
+
 export function stageArrivals(stage: Stage): Arrival[] {
   const arrivals: Omit<Arrival, 'id'>[] = [];
   function squad(due: number, size: number, route: number, firstInBatch: number) {
     for (let lane = 0; lane < size; lane++) {
-      const firstThree = due === 0 && lane < 3;
+      const firstThree = firstInBatch + lane < 3 && route === 0;
       const armored = !firstThree && (firstInBatch + lane + 1) % 3 === 0;
       arrivals.push({ kind: 'soldier', due, route, lane, hp: armored ? 24 : 13 });
     }

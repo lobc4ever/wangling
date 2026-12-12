@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>雁津关 · 松江古渡</title>
+  <style>
+    * { box-sizing: border-box }
+    html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none }
+    body { display: grid; place-items: center; container-type: size; background: #19201f; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
+    main { position: relative; width: min(100cqw, 56.25cqh); aspect-ratio: 9 / 16; background: #d3d5ce; box-shadow: 0 0 60px #101313 }
+    canvas { position: absolute; width: 100%; height: 100%; inset: 0; display: block }
+    #controls { touch-action: none; user-select: none }
+    #controls:focus-visible { outline: 2px solid #daddd2; outline-offset: -2px }
+  </style>
+</head>
+<body>
+  <main aria-label="松江古渡，竖屏试玩">
+    <canvas id="world" aria-hidden="true"></canvas>
+    <canvas id="controls" tabindex="0" role="application" aria-label="点地奔跑连斩，划动出弦月斩，同处双点翻滚，按住再松蓄力。回车开始，P 暂歇或继续，R 转镜，E 斩杀，Q 震域。"></canvas>
+  </main>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+node_modules/
+dist/
+preview/public/models/
+creator-playtest*/
+playwright-report/
+test-results/

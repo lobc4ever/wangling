@@ -1,0 +1,282 @@
+import {
+  _decorator, Camera, Canvas, Color, Component, EventKeyboard, EventTouch, Game, game,
+  Graphics, input, Input, instantiate, KeyCode, Label, Layers, Node, Rect, screen, sys, UITransform, Vec3, view,
+} from 'cc';
+import { CourtyardRun } from '../game/controls.ts';
+import { ELEVATION, HEIGHT, METRE, portrait, WIDTH } from '../game/field.ts';
+import type { Point } from '../game/field.ts';
+import { paintBattle } from '../game/overlay.ts';
+import type { Painting } from '../game/overlay.ts';
+import { enemyPose, heroPose } from '../game/pose.ts';
+import type { Pose } from '../game/pose.ts';
+
+const { ccclass } = _decorator;
+const COLOR_CACHE = new Map<string, Color>();
+const toDegrees = 180 / Math.PI;
+function color(hex: string) {
+  let converted = COLOR_CACHE.get(hex);
+  if (!converted) {
+    converted = new Color();
+    Color.fromHEX(converted, hex);
+    COLOR_CACHE.set(hex, converted);
+  }
+  return converted;
+}
+
+class GraphicsPainting implements Painting {
+  private labels: Label[] = [];
+  private index = 0;
+  private graphics: Graphics;
+
+  constructor(private readonly root: Node) {
+    const drawing = new Node('墨线');
+    drawing.layer = Layers.Enum.UI_2D;
+    root.addChild(drawing);
+    this.graphics = drawing.addComponent(Graphics);
+  }
+
+  begin() {
+    this.index = 0;
+    this.graphics.clear();
+  }
+
+  end() {
+    for (let i = this.index; i < this.labels.length; i++) this.labels[i].node.active = false;
+  }
+
+  rect(box: Parameters<Painting['rect']>[0], fill: string, radius = 0) {
+    this.graphics.fillColor = color(fill);
+    const x = box.x - WIDTH / 2;
+    const y = HEIGHT / 2 - box.y - box.h;
+    if (radius) this.graphics.roundRect(x, y, box.w, box.h, radius);
+    else this.graphics.rect(x, y, box.w, box.h);
+    this.graphics.fill();
+  }
+
+  path(points: Parameters<Painting['path']>[0], stroke: string, width: number, close = false) {
+    if (points.length === 0) return;
+    this.graphics.strokeColor = color(stroke);
+    this.graphics.lineWidth = width;
+    this.graphics.moveTo(points[0].x - WIDTH / 2, HEIGHT / 2 - points[0].y);
+    for (let i = 1; i < points.length; i++) {
+      this.graphics.lineTo(points[i].x - WIDTH / 2, HEIGHT / 2 - points[i].y);
+    }
+    if (close) this.graphics.close();
+    this.graphics.stroke();
+  }
+
+  text(value: string, x: number, y: number, size: number, ink: string, align = 'left') {
+    let label = this.labels[this.index++];
+    if (!label) {
+      const field = new Node('文字');
+      field.layer = Layers.Enum.UI_2D;
+      this.root.addChild(field);
+      label = field.addComponent(Label);
+      label.useSystemFont = true;
+      label.fontFamily = 'sans-serif';
+      label.cacheMode = Label.CacheMode.CHAR;
+      this.labels.push(label);
+    }
+    label.string = value;
+    label.color = color(ink);
+    label.fontSize = size;
+    label.lineHeight = size + 2;
+    label.node.getComponent(UITransform)!.setAnchorPoint(align === 'center' ? 0.5 : align === 'right' ? 1 : 0, 0.5);
+    label.node.setPosition(x - WIDTH / 2, HEIGHT / 2 - y);
+    label.node.active = true;
+  }
+}
+
+function pose(node: Node, pos: Point, facing: Point, motion: Pose) {
+  node.setPosition(pos.x, 0, pos.z);
+  node.setRotationFromEuler(motion.tilt * toDegrees, Math.atan2(facing.x, facing.z) * toDegrees, 0);
+  node.getChildByName('RightLeg')?.setRotationFromEuler(-motion.leg * toDegrees, 0, 0);
+  node.getChildByName('LeftLeg')?.setRotationFromEuler(motion.leg * toDegrees, 0, 0);
+  node.getChildByName('RightArm')?.setRotationFromEuler(motion.arm * toDegrees, motion.yaw * toDegrees, 0);
+  node.getChildByName('Sabre')?.setRotationFromEuler(motion.arm * toDegrees * 0.48, motion.yaw * toDegrees, 0);
+}
+
+@ccclass('CourtyardEntry')
+export class CourtyardEntry extends Component {
+  readonly run = new CourtyardRun(result => this.node.emit('courtyard-result', result));
+  private hero!: Node;
+  private template!: Node;
+  private actors!: Node;
+  private hudNode!: Node;
+  private displayNode!: Node;
+  private barsNode!: Node;
+  private battleCamera!: Camera;
+  private displayCamera!: Camera;
+  private paint!: GraphicsPainting;
+  private units = new Map<number, Node>();
+  private pool: Node[] = [];
+  private previous: CourtyardRun['battle'] | null = null;
+  private previousWidth = 0;
+  private previousHeight = 0;
+  private viewport = portrait(WIDTH, HEIGHT);
+  private aim = new Vec3();
+
+  onLoad() {
+    const scene = this.node.scene!;
+    const hero = scene.getChildByName('Wayfarer');
+    const template = scene.getChildByName('Skull');
+    const camera = this.getComponent(Camera);
+    if (!hero || !template || !camera) throw new Error('CourtyardEntry requires the original Courtyard camera, Wayfarer and Skull.');
+    this.hero = hero;
+    this.template = template;
+    this.battleCamera = camera;
+    camera.projection = Camera.ProjectionType.ORTHO;
+    camera.orthoHeight = HEIGHT / (2 * METRE);
+    camera.visibility &= ~Layers.Enum.UI_2D;
+    for (const child of scene.children) {
+      if (/^Skull(?:_\d+)?$/.test(child.name)) child.active = false;
+    }
+    this.actors = new Node('骨卒队列');
+    scene.addChild(this.actors);
+
+    this.barsNode = new Node('竖屏留边');
+    scene.addChild(this.barsNode);
+    const bars = this.barsNode.addComponent(Camera);
+    bars.visibility = 0;
+    bars.priority = -10;
+    bars.clearFlags = Camera.ClearFlag.SOLID_COLOR;
+    bars.clearColor = color('#19201f');
+
+    this.displayNode = new Node('战况镜头');
+    scene.addChild(this.displayNode);
+    this.displayNode.setPosition(0, 0, 12);
+    this.displayCamera = this.displayNode.addComponent(Camera);
+    this.displayCamera.projection = Camera.ProjectionType.ORTHO;
+    this.displayCamera.orthoHeight = HEIGHT / 2;
+    this.displayCamera.clearFlags = Camera.ClearFlag.DEPTH_ONLY;
+    this.displayCamera.priority = 10;
+    this.displayCamera.visibility = Layers.Enum.UI_2D;
+    this.displayCamera.far = 50;
+
+    this.hudNode = new Node('战况');
+    this.hudNode.layer = Layers.Enum.UI_2D;
+    this.hudNode.addComponent(UITransform).setContentSize(WIDTH, HEIGHT);
+    const canvas = this.hudNode.addComponent(Canvas);
+    canvas.alignCanvasWithScreen = false;
+    canvas.cameraComponent = this.displayCamera;
+    scene.addChild(this.hudNode);
+    this.hudNode.setPosition(0, 0, 0);
+    this.paint = new GraphicsPainting(this.hudNode);
+    this.resize();
+  }
+
+  onEnable() {
+    input.on(Input.EventType.TOUCH_START, this.touchStart, this);
+    input.on(Input.EventType.TOUCH_MOVE, this.touchMove, this);
+    input.on(Input.EventType.TOUCH_END, this.touchEnd, this);
+    input.on(Input.EventType.TOUCH_CANCEL, this.touchCancel, this);
+    input.on(Input.EventType.KEY_DOWN, this.keyDown, this);
+    game.on(Game.EVENT_HIDE, this.hide, this);
+  }
+
+  onDisable() {
+    input.off(Input.EventType.TOUCH_START, this.touchStart, this);
+    input.off(Input.EventType.TOUCH_MOVE, this.touchMove, this);
+    input.off(Input.EventType.TOUCH_END, this.touchEnd, this);
+    input.off(Input.EventType.TOUCH_CANCEL, this.touchCancel, this);
+    input.off(Input.EventType.KEY_DOWN, this.keyDown, this);
+    game.off(Game.EVENT_HIDE, this.hide, this);
+    this.hide();
+  }
+
+  onDestroy() {
+    for (const node of [this.hudNode, this.actors, this.displayNode, this.barsNode]) {
+      if (node?.isValid) node.destroy();
+    }
+  }
+
+  update(dt: number) {
+    this.resize();
+    this.run.update(dt * 1000);
+    this.render();
+  }
+
+  private hide() { this.run.background(); }
+
+  private resize() {
+    const { width, height } = screen.windowSize;
+    if (width <= 0 || height <= 0 || (width === this.previousWidth && height === this.previousHeight)) return;
+    this.previousWidth = width;
+    this.previousHeight = height;
+    const safe = sys.getSafeAreaRect(false);
+    const visible = view.getViewportRect();
+    const leftInset = Math.max(0, Math.round(safe.x * view.getScaleX() + visible.x));
+    const bottomInset = Math.max(0, Math.round(safe.y * view.getScaleY() + visible.y));
+    const safeWidth = Math.min(width - leftInset, Math.round(safe.width * view.getScaleX()));
+    const safeHeight = Math.min(height - bottomInset, Math.round(safe.height * view.getScaleY()));
+    const hasSafeArea = safeWidth > 0 && safeHeight > 0;
+    this.viewport = hasSafeArea ? portrait(safeWidth, safeHeight) : portrait(width, height);
+    if (hasSafeArea) {
+      this.viewport.left += leftInset;
+      this.viewport.top += height - bottomInset - safeHeight;
+    }
+    const { left, top, scale } = this.viewport;
+    const rect = new Rect(left / width, (height - top - HEIGHT * scale) / height, WIDTH * scale / width, HEIGHT * scale / height);
+    this.battleCamera.rect = rect;
+    this.displayCamera.rect = rect.clone();
+  }
+
+  private coordinates(event: EventTouch) {
+    const location = event.getLocation();
+    const { scale, left, top } = this.viewport;
+    return { x: (location.x - left) / scale, y: (this.previousHeight - location.y - top) / scale };
+  }
+
+  private touchStart(event: EventTouch) { this.run.press(event.getID() ?? 0, this.coordinates(event)); }
+  private touchMove(event: EventTouch) { this.run.drag(event.getID() ?? 0, this.coordinates(event)); }
+  private touchEnd(event: EventTouch) { this.run.release(event.getID() ?? 0, this.coordinates(event)); }
+  private touchCancel(event: EventTouch) { this.run.cancel(event.getID() ?? 0); }
+
+  private keyDown(event: EventKeyboard) {
+    switch (event.keyCode) {
+      case KeyCode.ENTER: this.run.activate('primary'); break;
+      case KeyCode.KEY_R: this.run.activate('turn'); break;
+      case KeyCode.KEY_E: this.run.activate('execute'); break;
+      case KeyCode.KEY_Q: this.run.activate('shock'); break;
+      case KeyCode.KEY_P:
+      case KeyCode.ESCAPE:
+        if (this.run.battle.phase === 'paused') this.run.activate('primary');
+        else this.hide();
+        break;
+    }
+  }
+
+  private render() {
+    const b = this.run.battle;
+    const { back, focus } = this.run.camera;
+    this.node.setPosition(focus.x + back.x * Math.cos(ELEVATION) * 38,
+      Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
+    this.aim.set(focus.x, 0, focus.z);
+    this.node.lookAt(this.aim);
+    pose(this.hero, b.player, b.facing, heroPose(b));
+
+    for (const [id, node] of this.units) {
+      if (b !== this.previous || !b.enemies.some(e => e.id === id)) {
+        node.active = false;
+        this.pool.push(node);
+        this.units.delete(id);
+      }
+    }
+    this.previous = b;
+
+    for (const e of b.enemies) {
+      let node = this.units.get(e.id);
+      if (!node) {
+        node = this.pool.pop() ?? instantiate(this.template);
+        if (node.parent !== this.actors) this.actors.addChild(node);
+        node.active = true;
+        this.units.set(e.id, node);
+      }
+      pose(node, e.pos, e.facing, enemyPose(e, b.ms));
+    }
+
+    this.paint.begin();
+    paintBattle(this.paint, this.run);
+    this.paint.end();
+  }
+}

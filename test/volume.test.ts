@@ -244,7 +244,7 @@ function play(battle: CourtyardBattle, until = 110_000) {
 
 test('normal action APIs clear all five maps, freeze each draft, carry run state and finish once', t => {
   const results: RunResult[] = [];
-  const run = new CourtyardRun(undefined, seededRandom(198), { onFinish: result => results.push(result) });
+  const run = new CourtyardRun(undefined, seededRandom(198), { onFinish: result => results.push(result) }, FIRST_VOLUME);
   run.activate('primary');
   for (const stage of FIRST_VOLUME) {
     const battle = run.battle;

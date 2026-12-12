@@ -3,7 +3,7 @@ import { CourtyardBattle, markHeight } from './battle.ts';
 import { Draft, linked, PAIRS } from './cards.ts';
 import type { Pick, Random } from './cards.ts';
 import type { ScoreParts } from './score.ts';
-import { FIRST_VOLUME } from './waves.ts';
+import { CAMPAIGN, endlessStage } from './waves.ts';
 import type { Stage } from './waves.ts';
 import { clamp, FollowCamera, HEIGHT, WIDTH } from './field.ts';
 import type { ScreenPoint } from './field.ts';
@@ -50,6 +50,8 @@ export class CourtyardRun {
   selected = -1;
   summary: RunResult | null = null;
   pendingLink = '';
+  reviveUsed = false;
+  private completedScore = 0;
   private stageIndex = 0;
 
   private readonly onResult?: (result: BattleResult) => void;
@@ -58,7 +60,7 @@ export class CourtyardRun {
   private readonly stages: readonly Stage[];
 
   constructor(onResult?: (result: BattleResult) => void, random: Random = Math.random,
-    events: RunEvents = {}, stages: readonly Stage[] = FIRST_VOLUME) {
+    events: RunEvents = {}, stages: readonly Stage[] = CAMPAIGN) {
     this.onResult = onResult;
     this.random = random;
     this.events = events;
@@ -70,11 +72,7 @@ export class CourtyardRun {
 
   get offer() { return this.draft.options; }
   get ranks() { return this.draft.ranks; }
-  get total() {
-    return this.battle.score.total + this.records
-      .filter(record => record.stage < this.battle.stage.number)
-      .reduce((sum, record) => sum + record.total, 0);
-  }
+  get total() { return this.completedScore + this.battle.score.total; }
 
   private makeBattle() {
     return new CourtyardBattle(result => {
@@ -84,7 +82,8 @@ export class CourtyardRun {
       if (result.outcome === 'lost') this.finish(result);
       else if (this.offer) this.events.onDraft?.(this.offer);
     }, {
-      stage: this.stages[this.stageIndex], health: this.records.at(-1)?.health, rage: this.records.at(-1)?.rage,
+      stage: this.stages[this.stageIndex] ?? endlessStage(this.stageIndex + 1 - CAMPAIGN.length),
+      health: this.records.at(-1)?.health, rage: this.records.at(-1)?.rage,
       ranks: this.draft.ranks, orders: this.draft.nextOrders,
     });
   }
@@ -98,9 +97,9 @@ export class CourtyardRun {
       parts.clear += result.parts.clear;
     }
     const stages = Object.freeze([...this.records]);
-    this.summary = Object.freeze({ ...last, total: stages.reduce((sum, result) => sum + result.total, 0),
+    this.summary = Object.freeze({ ...last, total: this.total,
       ms: stages.reduce((sum, result) => sum + result.ms, 0), kills: stages.reduce((sum, result) => sum + result.kills, 0),
-      bestChain: Math.max(...stages.map(result => result.bestChain)), parts: Object.freeze(parts), stages });
+      bestChain: stages.reduce((best, result) => Math.max(best, result.bestChain), 0), parts: Object.freeze(parts), stages });
     this.events.onFinish?.(this.summary);
   }
 
@@ -120,9 +119,10 @@ export class CourtyardRun {
     this.cancel();
     this.selected = -1;
     this.stageIndex++;
-    if (this.stageIndex >= this.stages.length) {
+    if (this.stageIndex >= this.stages.length && this.stages !== CAMPAIGN) {
       this.finish(this.battle.result!);
     } else {
+      this.completedScore += this.battle.result!.total;
       this.enterBattle();
       if (this.pendingLink) {
         this.notice = this.pendingLink;
@@ -135,6 +135,8 @@ export class CourtyardRun {
   restart() {
     this.stageIndex = 0;
     this.records = [];
+    this.completedScore = 0;
+    this.reviveUsed = false;
     this.draft = new Draft(this.random);
     this.selected = -1;
     this.summary = null;

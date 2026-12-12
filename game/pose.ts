@@ -1,5 +1,6 @@
 import { clamp } from './field.ts';
 import type { CourtyardBattle, Enemy } from './battle.ts';
+import type { AtlasEnemy } from './waves.ts';
 
 export function heroPose(battle: CourtyardBattle) {
   let latest = battle.effects.length - 1;
@@ -29,3 +30,15 @@ export function enemyPose(enemy: Enemy, ms: number) {
   return { tilt: enemy.walking ? 0.06 : 0, leg: gait * 0.43, arm: gait * 0.37, yaw: 0 };
 }
 export type Pose = ReturnType<typeof heroPose>;
+
+export function atlasMotion(enemy: Enemy, role: AtlasEnemy, ms: number) {
+  const t = ms / 1000;
+  const tell = enemy.warning ?? (enemy.recovering && ms < enemy.recovery ? enemy.lastWarning : undefined);
+  const open = enemy.openingAt === undefined ? 0 : clamp((ms - enemy.openingAt) / 1000, 0, 1);
+  const cue = tell?.move ? {
+    role, move: tell.move, start: tell.start / 1000,
+    hit: (tell.move === 'volley' ? tell.start + 1450 : tell.impact) / 1000,
+    end: Math.max(tell.impact + 120, enemy.recovery) / 1000, reverse: tell.reverse ?? false,
+  } : undefined;
+  return { t, cue, open, translate: false };
+}

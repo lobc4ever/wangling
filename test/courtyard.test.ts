@@ -77,7 +77,7 @@ test('fast clear, 59-second background and countdown, then two wins with a clean
   first.advance(1000);
   assert.equal(events.length, 1);
 
-  run.activate('primary');
+  run.restart();
   const second = run.battle;
   assert.notEqual(first, second);
   assert.equal(second.ms, 0);

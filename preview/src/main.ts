@@ -1,4 +1,5 @@
 import { CourtyardRun } from '../../game/controls.ts';
+import { seededRandom } from '../../game/cards.ts';
 import type { Button } from '../../game/controls.ts';
 import { HEIGHT, WIDTH } from '../../game/field.ts';
 import { paintBattle } from '../../game/overlay.ts';
@@ -7,9 +8,14 @@ import { makeWorld } from './world.ts';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#controls')!;
 const ctx = canvas.getContext('2d')!;
-const run = new CourtyardRun(result => {
-  canvas.dispatchEvent(new CustomEvent('courtyard-result', { detail: result, bubbles: true }));
-});
+const emit = (name: string, detail: unknown) =>
+  canvas.dispatchEvent(new CustomEvent(name, { detail, bubbles: true }));
+const seed = new URLSearchParams(location.search).get('seed');
+const run = new CourtyardRun(result => emit('courtyard-result', result),
+  seed === null ? undefined : seededRandom(Number(seed)), {
+    onDraft: offer => emit('volume-draft', offer),
+    onFinish: result => emit('volume-result', result),
+  });
 
 const draw: Painting = {
   rect(box, fill, radius = 0) {
@@ -59,7 +65,7 @@ async function start() {
   document.addEventListener('visibilitychange', () => { if (document.hidden) run.background(); });
   window.addEventListener('blur', () => run.background());
   window.addEventListener('pagehide', () => run.background());
-  const keys: Record<string, Button> = { Enter: 'primary', r: 'turn', e: 'execute', q: 'shock' };
+  const keys: Record<string, Button> = { Enter: 'primary', '1': 'pick1', '2': 'pick2', '3': 'pick3', r: 'turn', e: 'execute', q: 'shock' };
   window.addEventListener('keydown', e => {
     if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -87,7 +93,8 @@ async function start() {
       ctx.clearRect(0, 0, WIDTH, HEIGHT);
       world.draw(run);
       paintBattle(draw, run);
-      canvas.dataset.phase = run.battle.phase;
+      canvas.dataset.phase = run.offer ? 'draft' : run.battle.phase;
+      canvas.dataset.stage = String(run.battle.stage.number);
       canvas.dataset.battleMs = String(run.battle.ms);
     }
     requestAnimationFrame(frame);

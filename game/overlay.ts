@@ -1,10 +1,12 @@
-import type { Effect } from './battle.ts';
-import { executeBox, modalButton, pauseBox, shockBox, turnBox } from './controls.ts';
+import { markHeight } from './battle.ts';
+import type { Effect, Enemy, Warning } from './battle.ts';
+import { CARDS, linked, ORDERS, PAIRS } from './cards.ts';
+import { draftBoxes, draftConfirm, executeBox, modalButton, pauseBox, shockBox, turnBox } from './controls.ts';
 import type { Box, CourtyardRun } from './controls.ts';
-import { BOUNDS, clamp, HEIGHT, WIDTH } from './field.ts';
+import { add, clamp, HEIGHT, WIDTH } from './field.ts';
 import type { Point, ScreenPoint } from './field.ts';
 import { CHAIN_MS, multiplier } from './score.ts';
-import { TROOP_COUNT } from './waves.ts';
+import { ENEMIES } from './waves.ts';
 
 export interface Painting {
   rect(box: Box, color: string, radius?: number): void;
@@ -57,8 +59,18 @@ function edgeCue(p: Painting, where: ScreenPoint, text: string) {
 function effect(p: Painting, run: CourtyardRun, e: Effect) {
   const age = run.battle.ms - e.at;
   if (age > 370 && e.kind !== 'dust') return;
-  if (e.kind === 'auto' || e.kind === 'crescent') {
-    const sweep = e.kind === 'crescent' ? Math.PI * 140 / 180 : 2.35;
+  if (e.kind === 'fracture' || e.kind === 'blade') {
+    const along = { x: Math.cos(e.angle), z: Math.sin(e.angle) };
+    const side = { x: -along.z, z: along.x };
+    const tip = add(e.pos, along, e.radius * Math.max(0.15, Math.min(1, age / 160)));
+    const points = [add(e.pos, side, -(e.amount ?? 0)), tip, add(e.pos, side, e.amount ?? 0)]
+      .map(point => run.camera.project(point, 0.1));
+    p.path(points, INK, 6);
+    p.path(points, WHITE, 2.4);
+    return;
+  }
+  if (e.kind === 'auto' || e.kind === 'crescent' || e.kind === 'return') {
+    const sweep = e.kind === 'auto' ? 2.35 : Math.PI * 140 / 180;
     const points = arc(run, e.pos, e.radius * (0.65 + 0.35 * Math.min(age / 140, 1)), e.angle - sweep / 2, sweep);
     p.path(points, '#192020ad', e.kind === 'crescent' ? 8 : 5);
     p.path(points, '#fffdf0eb', e.kind === 'crescent' ? 4 : 2);
@@ -72,32 +84,74 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
   if (e.kind === 'dodge' || e.kind === 'hit') {
     const pt = run.camera.project(e.pos, 2.1 + age / 900);
     p.rect({x: pt.x - 26, y: pt.y - 9, w: 52, h: 18}, BARREN, 8);
-    p.text(e.kind === 'hit' ? '−4 气血' : '完美闪避', pt.x, pt.y, 10, WHITE, 'center');
+    p.text(e.kind === 'hit' ? (e.amount ? '−' + e.amount + ' 气血' : '护盾挡击') : '完美闪避', pt.x, pt.y, 10, WHITE, 'center');
   }
+}
+
+function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning) {
+  const progress = clamp((run.battle.ms - tell.start) / (tell.impact - tell.start), 0, 1);
+  const marker = tell.direction ? add(tell.pos, tell.direction, (tell.reach ?? 0) * 0.5) : tell.pos;
+  const pt = run.camera.project(marker);
+  if (pt.x < 34 || pt.x > WIDTH - 34 || pt.y < 120 || pt.y > 518) {
+    edgeCue(p, pt, ENEMIES[enemy.kind].name + (enemy.kind === 'spear' ? '突进' : '将袭'));
+  }
+  const outlined = (points: ScreenPoint[], closed = false, heavy = 6) => {
+    p.path(points, INK, heavy, closed);
+    p.path(points, WHITE, Math.max(1.3, heavy * 0.36), closed);
+  };
+  if (tell.direction && tell.reach !== undefined) {
+    const along = tell.direction;
+    const side = { x: -along.z, z: along.x };
+    const tip = add(tell.pos, along, tell.reach);
+    const ends = add(tip, along, -0.5);
+    const project = (point: Point) => run.camera.project(point, 0.08);
+    outlined([add(tell.pos, side, -tell.radius), add(ends, side, -tell.radius), tip,
+      add(ends, side, tell.radius), add(tell.pos, side, tell.radius)].map(project));
+    for (let distance = 0.65 + progress * 0.65; distance < tell.reach - 0.15; distance += 1) {
+      const arrow = add(tell.pos, along, distance);
+      const rear = add(arrow, along, -0.28);
+      outlined([add(rear, side, -0.24), arrow, add(rear, side, 0.24)].map(project), false, 3.2);
+    }
+    return;
+  }
+
+  if (enemy.kind === 'general') {
+    const teeth = Array.from({ length: 64 }, (_, i) => {
+      const angle = i * Math.PI / 32;
+      const radius = tell.radius - (i % 4 === 1 || i % 4 === 2 ? 0.18 : 0);
+      return run.camera.project(add(tell.pos, { x: Math.cos(angle), z: Math.sin(angle) }, radius));
+    });
+    outlined(teeth, true, 7);
+    for (let i = -4; i <= 4; i++) {
+      const r = tell.radius - 0.4;
+      const x = i * r / 5;
+      const z = Math.sqrt(r * r - x * x);
+      const strip = [{x, z: -z}, {x, z}].map(offset => run.camera.project(add(tell.pos, offset)));
+      p.path(strip, '#22282855', 1.2);
+    }
+  } else outlined(arc(run, tell.pos, tell.radius), true, 4);
+  outlined(arc(run, tell.pos, tell.radius * (1 - 0.7 * progress)), true, enemy.kind === 'general' ? 4 : 2);
 }
 
 function field(p: Painting, run: CourtyardRun) {
   const battle = run.battle;
-  const bound = [
-    { x: BOUNDS.left, z: BOUNDS.north }, { x: BOUNDS.right, z: BOUNDS.north },
-    { x: BOUNDS.right, z: BOUNDS.south }, { x: BOUNDS.left, z: BOUNDS.south },
-  ].map(c => run.camera.project(c));
-  p.path(bound, '#fcfcf389', 1.2, true);
+  for (const bounds of [battle.stage.bounds, ...battle.stage.obstacles]) {
+    const bound = [
+      { x: bounds.left, z: bounds.north }, { x: bounds.right, z: bounds.north },
+      { x: bounds.right, z: bounds.south }, { x: bounds.left, z: bounds.south },
+    ].map(c => run.camera.project(c));
+    p.path(bound, '#fcfcf389', 1.2, true);
+  }
+  if (battle.stage.number === 5 && battle.ms >= 57_500 && battle.ms < 60_000) {
+    const center = { x: 0, z: -8.6 };
+    p.path(arc(run, center, 5.34), '#1e2424b0', 5, true);
+    p.path(arc(run, center, 5.34 * (60_000 - battle.ms) / 2500), WHITE, 1.7, true);
+  }
 
   for (const e of battle.effects) effect(p, run, e);
   for (const enemy of battle.enemies) {
-    if (enemy.warning) {
-      const pt = run.camera.project(enemy.warning.pos);
-      if (pt.x < 34 || pt.x > WIDTH - 34 || pt.y < 120 || pt.y > 518) {
-        edgeCue(p, pt, '骨卒将袭');
-      } else {
-        const progress = 1 - (enemy.warning.impact - battle.ms) / battle.tellMs;
-        p.path(arc(run, enemy.warning.pos, battle.attackRadius), INK, 4, true);
-        p.path(arc(run, enemy.warning.pos, battle.attackRadius), WHITE, 1.7, true);
-        p.path(arc(run, enemy.warning.pos, battle.attackRadius * (1 - 0.55 * progress)), '#f2efe7db', 2, true);
-      }
-    }
-    const pt = run.camera.project(enemy.pos, 1.65);
+    if (enemy.warning) warning(p, run, enemy, enemy.warning);
+    const pt = run.camera.project(enemy.pos, markHeight(enemy.kind));
     if (battle.marked(enemy)) {
       const size = battle.executable(enemy) ? 11 : 8;
       p.rect({ x: pt.x - size, y: pt.y - size, w: size * 2, h: size * 2 }, INK, size);
@@ -118,7 +172,7 @@ function field(p: Painting, run: CourtyardRun) {
     p.path(arc(run, battle.player, 2.8, -Math.PI / 2, Math.PI * 2 * clamp((battle.ms - battle.chargeAt) / 820, 0.1, 1)), WHITE, 2);
   }
 
-  if (!battle.startedMoving && battle.phase === 'battle') {
+  if (battle.stage.number === 1 && !battle.startedMoving && battle.phase === 'battle') {
     const lead = battle.enemies[2]?.pos ?? battle.nextLocation;
     if (lead) {
       const pt = run.camera.project({ x: lead.x, z: lead.z - 1.3 });
@@ -126,7 +180,7 @@ function field(p: Painting, run: CourtyardRun) {
       p.path(arc(run, { x: lead.x, z: lead.z - 1.3 }, 0.61), INK, 4, true);
       p.path(arc(run, { x: lead.x, z: lead.z - 1.3 }, 0.61), WHITE, 2, true);
       p.rect({ x: center.x - 68, y: center.y - 38, w: 136, h: 23 }, PANEL, 11);
-      p.text('点在队伍后面', center.x, center.y - 26, 13, WHITE, 'center');
+      p.text(battle.stage.hint, center.x, center.y - 26, 13, WHITE, 'center');
     }
   } else if ((battle.enemies.length === 0 || (battle.nextArrival && battle.nextArrival.due - battle.ms <= 450)) && battle.nextLocation) {
     const due = battle.nextArrival.due - battle.ms;
@@ -144,7 +198,7 @@ function field(p: Painting, run: CourtyardRun) {
   } else if (battle.enemies.length > 0) {
     const visible = battle.enemies.map(enemy => run.camera.project(enemy.pos, 0.75));
     const onField = visible.some(pt => pt.x > 18 && pt.x < WIDTH - 18 && pt.y > 127 && pt.y < 503);
-    if (!onField) edgeCue(p, visible[0], '骨卒来向');
+    if (!onField) edgeCue(p, visible[0], '敌军来向');
   }
 }
 
@@ -154,14 +208,14 @@ function hud(p: Painting, run: CourtyardRun) {
   p.rect({ x: 25, y: 24, w: 29, h: 29 }, '#eef1e52a', 5);
   p.text('↻', 39.5, 37, 22, WHITE, 'center');
   p.text('转镜', 39.5, 60, 9, DIM, 'center');
-  p.text('第一关  松江古渡', 67, 37, 18, WHITE);
+  p.text('第 ' + b.stage.number + ' 关  ' + b.stage.name, 67, 37, 17, WHITE);
   p.text(time(b.ms), 330, 37, 18, WHITE, 'right');
   p.text('气血', 26, 80, 11, PALE);
   p.rect({ x: 59, y: 78, w: 132, h: 5 }, TRACK, 2);
   p.rect({ x: 59, y: 78, w: 132 * b.health / 100, h: 5 }, '#ebede2', 2);
-  p.text(String(b.health), 218, 80, 12, WHITE, 'right');
-  p.text('击破 ' + b.kills + ' / ' + TROOP_COUNT, 330, 80, 12, PALE, 'right');
-  p.text('得分  ' + b.score.total.toLocaleString('zh-CN'), 26, 103, 13, WHITE);
+  p.text(String(b.health) + (b.shield ? ' +' + b.shield + '盾' : ''), 240, 80, 12, WHITE, 'right');
+  p.text('击破 ' + b.kills + ' / ' + b.arrivals.length, 330, 80, 12, PALE, 'right');
+  p.text('得分  ' + run.total.toLocaleString('zh-CN'), 26, 103, 13, WHITE);
   const chainText = b.score.chain ? b.score.chain + ' 连  ×' + multiplier(b.score.chain) + '  ·  ' +
     seconds(CHAIN_MS - (b.ms - b.score.lastKill)) + '秒' : '目标 ' + time(b.targetMs);
   p.text(chainText, 330, 103, 12, PALE, 'right');
@@ -182,10 +236,56 @@ function hud(p: Painting, run: CourtyardRun) {
   button(p, executeBox, '斩杀', until ? '斩印 ' + seconds(until) + ' 秒' : '等待斩印', until > 0);
   button(p, shockBox, '震域', b.rage >= 100 ? '怒满 · 可放' : '怒气 ' + b.rage + ' / 100', b.rage >= 100);
   button(p, pauseBox, '暂歇');
-  if (run.notice) {
-    p.rect({ x: 96, y: 488, w: 168, h: 28 }, PANEL, 9);
-    p.text(run.notice, WIDTH / 2, 502, 13, WHITE, 'center');
+  const recoveringBoss = b.stage.number === 5 && b.enemies.some(e => e.kind === 'general' && e.recovering);
+  const hint = run.notice || (!b.lessonDone && (recoveringBoss ? '按住再松，趁收招打满蓄斩'
+    : b.stage.number !== 1 && b.ms < 6200 ? b.stage.hint : ''));
+  if (hint) {
+    const w = Math.min(330, hint.length * 13 + 28);
+    p.rect({ x: (WIDTH - w) / 2, y: 488, w, h: 28 }, PANEL, 9);
+    p.text(hint, WIDTH / 2, 502, hint.length > 23 ? 11 : 13, WHITE, 'center');
   }
+}
+
+function draft(p: Painting, run: CourtyardRun) {
+  const options = run.offer!;
+  const b = run.battle;
+  p.rect({ x: 0, y: 0, w: WIDTH, h: HEIGHT }, '#17201fe8');
+  p.text(b.stage.name + ' · 已清场', 26, 45, 14, PALE);
+  p.text('择艺', 24, 81, 32, WHITE);
+  p.text('气血 ' + b.health + '  ·  怒气 ' + b.rage + '  ·  总分 ' + run.total.toLocaleString('zh-CN'), 27, 119, 12, PALE);
+  options.forEach((pick, index) => {
+    const box = draftBoxes[index];
+    const focused = run.selected === index;
+    p.rect(box, focused ? WHITE : '#333c39', 10);
+    const main = focused ? INK : WHITE;
+    const sub = focused ? '#485651' : PALE;
+    const card = pick.kind === 'card' ? CARDS[pick.id] : ORDERS[pick.id];
+    p.text(card.name, 41, box.y + 21, 19, main);
+    if (pick.kind === 'card') {
+      p.text(pick.rank === 1 ? '初得 · 一星' : '★ ' + (pick.rank - 1) + '  →  ' + pick.rank, 316, box.y + 20, 12, sub, 'right');
+      const detail = CARDS[pick.id].describe(CARDS[pick.id].values[pick.rank - 1]);
+      p.text(detail, 41, box.y + 48, 12, main);
+      const pair = run.previewLink(index);
+      if (pair) p.text('本次解锁 ' + pair.name, 41, box.y + 68, 11, sub);
+      else if (pick.rank > 1) {
+        const values = CARDS[pick.id].values;
+        p.text('当前 ' + values[pick.rank - 2] + '  →  ' + values[pick.rank - 1], 41, box.y + 68, 11, sub);
+      }
+    } else {
+      p.text(ORDERS[pick.id].detail, 41, box.y + 49, 12, main);
+      p.text('军令 · 持续一关', 316, box.y + 20, 11, sub, 'right');
+    }
+  });
+  const held = Object.entries(run.ranks).filter(([, rank]) => rank > 0) as [keyof typeof CARDS, number][];
+  const known = PAIRS.filter(pair => linked(run.ranks, pair)).map(pair => pair.name);
+  if (held.length) {
+    const inventory = held.map(([id, rank]) => CARDS[id].name + ' ' + rank + '★');
+    for (let i = 0; i < inventory.length; i += 4) {
+      p.text(inventory.slice(i, i + 4).join('   '), 27, 450 + i * 4.5, 11, PALE);
+    }
+  }
+  if (known.length) p.text(known.join(' · '), 27, 493, 12, WHITE);
+  button(p, draftConfirm, '免费选这项', run.selected >= 0 ? '' : '先轻点一张牌', run.selected >= 0);
 }
 
 function modal(p: Painting, run: CourtyardRun) {
@@ -199,7 +299,7 @@ function modal(p: Painting, run: CourtyardRun) {
   const card = { x: 36, y: 130, w: 288, h: 396 };
   p.rect(card, WHITE, 14);
   p.text('雁津关 · 山河卷', WIDTH / 2, 162, 13, '#505b57', 'center');
-  const title = b.phase === 'ready' ? '松江古渡' : b.phase === 'paused' ? '暂歇' : b.phase === 'won' ? '渡口已清' : '行者倒地';
+  const title = b.phase === 'ready' ? b.stage.name : b.phase === 'paused' ? '暂歇' : b.phase === 'won' ? '初渡已通' : '行者倒地';
   p.text(title, WIDTH / 2, 207, 32, INK, 'center');
   p.rect({ x: 78, y: 239, w: 204, h: 1 }, '#88928b7a');
 
@@ -208,13 +308,13 @@ function modal(p: Painting, run: CourtyardRun) {
     lines.push(['点地', '奔跑连斩'], ['划动', '弦月斩'], ['同处双点', '翻滚'], ['按住再松', '蓄力斩']);
     p.text('斩印亮起可斩杀，怒满可发动震域', WIDTH / 2, 422, 12, INK, 'center');
   } else if (b.phase === 'paused') {
-    lines.push(['已战', time(b.ms)], ['击破', b.kills + ' / ' + TROOP_COUNT], ['得分', String(b.score.total)]);
-  } else if (b.result) {
-    const r = b.result;
+    lines.push(['已战', time(b.ms)], ['击破', b.kills + ' / ' + b.arrivals.length], ['得分', String(run.total)]);
+  } else if (run.summary) {
+    const r = run.summary;
     lines.push(['击破', String(r.parts.kills)], ['连击', String(r.parts.combo)],
       ['技巧', String(r.parts.skill)], ['清关', String(r.parts.clear)]);
     p.text('总分  ' + r.total.toLocaleString('zh-CN'), WIDTH / 2, 401, 21, INK, 'center');
-    p.text(time(r.ms) + '  ·  ' + r.kills + ' / ' + TROOP_COUNT + ' 击破  ·  最高 ' + r.bestChain + ' 连',
+    p.text(time(r.ms) + '  ·  已清 ' + r.cleared + ' 关  ·  最高 ' + r.bestChain + ' 连',
       WIDTH / 2, 432, 12, '#505b57', 'center');
   }
   lines.forEach(([name, value], i) => {
@@ -231,6 +331,7 @@ export function paintBattle(p: Painting, run: CourtyardRun) {
     field(p, run);
     hud(p, run);
   } else {
-    modal(p, run);
+    if (run.offer) draft(p, run);
+    else modal(p, run);
   }
 }

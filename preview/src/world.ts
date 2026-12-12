@@ -5,6 +5,8 @@ import { ELEVATION, HEIGHT, METRE, WIDTH } from '../../game/field.ts';
 import type { Point } from '../../game/field.ts';
 import { enemyPose, heroPose } from '../../game/pose.ts';
 import type { Pose } from '../../game/pose.ts';
+import { FIRST_VOLUME } from '../../game/waves.ts';
+import type { EnemyKind } from '../../game/waves.ts';
 
 const color = (value: number) => new T.MeshBasicMaterial({ color: value });
 const ink = color(0x28302f);
@@ -21,7 +23,7 @@ function shape(parent: T.Object3D, geometry: T.BufferGeometry, mat: T.Material, 
   return mesh;
 }
 
-function placeholder(hero: boolean) {
+function placeholder(hero: boolean, kind: EnemyKind = 'soldier') {
   const group = new T.Group();
   shape(group, new T.CylinderGeometry(0.37, 0.53, 0.58, 7), hero ? ink : dark, 0, 0.84, 0);
   shape(group, new T.SphereGeometry(0.26, 10, 7), hero ? shade : bone, 0, 1.24, 0);
@@ -29,6 +31,10 @@ function placeholder(hero: boolean) {
     shape(group, new T.ConeGeometry(0.53, 0.3, 10), dark, 0, 1.51, 0);
     shape(group, new T.BoxGeometry(0.5, 0.17, 0.45), scarf, 0, 1.08, -0.07);
     shape(group, new T.BoxGeometry(0.12, 0.09, 0.55), scarf, 0.18, 1.09, -0.44);
+  }
+  if (kind === 'general') {
+    shape(group, new T.BoxGeometry(1.2, 0.3, 0.57), ink, 0, 0.99, 0);
+    for (const x of [-0.29, 0.29]) shape(group, new T.ConeGeometry(0.13, 0.65, 5), dark, x, 1.52, 0);
   }
   for (const [side, sign] of [['Right', -1], ['Left', 1]] as const) {
     const leg = new T.Group();
@@ -42,7 +48,12 @@ function placeholder(hero: boolean) {
   arm.position.set(-0.31, 1, 0);
   group.add(arm);
   shape(arm, new T.CylinderGeometry(0.09, 0.07, 0.47, 6), hero ? shade : bone, 0, -0.19, 0);
-  shape(arm, new T.BoxGeometry(0.08, 0.06, 0.67), silver, 0, -0.39, 0.28);
+  if (kind === 'spear') {
+    shape(arm, new T.CylinderGeometry(0.037, 0.037, 2.45, 6), ink, 0, -0.35, 0.52).rotation.x = Math.PI / 2;
+    shape(arm, new T.ConeGeometry(0.14, 0.43, 4), silver, 0, -0.35, 1.78).rotation.x = Math.PI / 2;
+  } else {
+    shape(arm, new T.BoxGeometry(0.08, 0.06, kind === 'general' ? 1.27 : 0.67), silver, 0, -0.39, 0.28);
+  }
   return group;
 }
 
@@ -70,11 +81,46 @@ function placeholderShore() {
   return group;
 }
 
-type Unit = { object: T.Group; right?: T.Object3D; left?: T.Object3D; arm?: T.Object3D; saber?: T.Object3D };
-function makeUnit(model: T.Group, scale: number): Unit {
+function placeholderStage(number: number) {
+  if (number === 1) return placeholderShore();
+  const group = new T.Group();
+  const hues = [0, 0, 0xb7b9aa, 0xbcc4ad, 0xa6b8b2, 0xb9b7ac];
+  shape(group, new T.BoxGeometry(36, 0.12, 60), shade, 0, -0.1, 0);
+  shape(group, new T.BoxGeometry(26, 0.12, 45), color(hues[number]), 0, -0.08, -2);
+  if (number === 2 || number === 5) {
+    for (const x of (number === 2 ? [-11.48, 11.48] : [0])) {
+      const z = number === 2 ? -21.46 : -23;
+      const roof = number === 2 ? 3.2 : 7.6;
+      for (const side of [-1, 1]) for (const depth of [-1, 1]) {
+        shape(group, new T.BoxGeometry(0.32, 2.6, 0.32), ink, x + side * roof * 0.43, 1.3, z + depth * 1.6);
+      }
+      shape(group, new T.CylinderGeometry(roof * 0.55, roof, 0.82, 4), dark, x, 2.85, z).rotation.y = Math.PI / 4;
+    }
+  }
+  if (number === 3) {
+    shape(group, new T.BoxGeometry(4.4, 0.04, 53), bone, 0, -0.003, -3);
+    for (let i = 0; i < 26; i++) {
+      const x = (i % 2 ? 1 : -1) * (11.8 + (i % 4) * 0.57);
+      shape(group, new T.CylinderGeometry(0.095, 0.13, 3.25 + i % 4 * 0.39, 6), dark, x, 1.65, i * 1.8 - 25);
+    }
+  }
+  if (number === 4) {
+    shape(group, new T.BoxGeometry(7.5, 6.8, 0.5), silver, 4.5, 3.3, -22.5);
+    for (let i = 0; i < 24; i++) {
+      shape(group, new T.BoxGeometry(0.8 + i % 3, 0.015, 0.09), bone, 7 * Math.sin(i * 3.1), 0.015, i * 1.45 - 19);
+    }
+  }
+  if (number === 5) {
+    shape(group, new T.RingGeometry(1.9, 2.1, 36), dark, 0, 0.02, -8.6).rotation.x = -Math.PI / 2;
+  }
+  return group;
+}
+
+type Unit = { kind: EnemyKind; object: T.Group; right?: T.Object3D; left?: T.Object3D; arm?: T.Object3D; saber?: T.Object3D };
+function makeUnit(model: T.Group, scale: number, kind: EnemyKind = 'soldier'): Unit {
   const object = model.clone(true);
   object.scale.setScalar(scale);
-  return { object, right: object.getObjectByName('RightLeg'), left: object.getObjectByName('LeftLeg'),
+  return { kind, object, right: object.getObjectByName('RightLeg'), left: object.getObjectByName('LeftLeg'),
     arm: object.getObjectByName('RightArm'), saber: object.getObjectByName('Sabre') };
 }
 
@@ -98,32 +144,36 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
   renderer.setClearColor(0xb9c0b9);
   const scene = new T.Scene();
   const camera = new T.OrthographicCamera(-WIDTH / METRE / 2, WIDTH / METRE / 2, HEIGHT / METRE / 2, -HEIGHT / METRE / 2, 0.03, 130);
-  let stage: T.Object3D;
-  let heroModel: T.Group;
-  let skullModel: T.Group;
+  const grounds = new Map<string, T.Group>();
+  let heroModel = placeholder(true);
+  const models: Record<EnemyKind, T.Group> = {
+    soldier: placeholder(false), spear: placeholder(false, 'spear'), general: placeholder(false, 'general'),
+  };
   let source = 'placeholder';
   const base = new URL('models/', document.baseURI);
+  const modelNames = [...FIRST_VOLUME.map(stage => stage.model), 'Wayfarer', 'Skull', 'Sentinel', 'Marshal'];
   try {
-    const ready = await fetch(new URL('courtyard.json', base));
-    if (!(await ready.json()).assets) throw new Error('No local asset manifest');
+    const manifest = await fetch(new URL('courtyard.json', base));
+    const { assets } = await manifest.json();
+    if (!Array.isArray(assets) || !modelNames.every(name => assets.includes(name + '.glb'))) {
+      throw new Error('No complete local asset manifest');
+    }
     const loader = new GLTFLoader();
-    const [ground, hero, skull] = await Promise.all(['Stage01', 'Wayfarer', 'Skull'].map(name =>
+    const loaded = await Promise.all(modelNames.map(name =>
       loader.loadAsync(new URL(name + '.glb', base).href)));
-    stage = ground.scene;
-    stage.name = 'Stage01';
-    heroModel = hero.scene;
-    skullModel = skull.scene;
+    FIRST_VOLUME.forEach((stage, i) => grounds.set(stage.model, loaded[i].scene));
+    [heroModel, models.soldier, models.spear, models.general] = loaded.slice(FIRST_VOLUME.length).map(gltf => gltf.scene);
     source = 'v2.2.0';
   } catch {
-    stage = placeholderShore();
-    heroModel = placeholder(true);
-    skullModel = placeholder(false);
+    for (const stage of FIRST_VOLUME) grounds.set(stage.model, placeholderStage(stage.number));
   }
-  scene.add(stage);
+  const scale = source === 'v2.2.0' ? { soldier: 0.79, spear: 1.063, general: 1.02 }
+    : { soldier: 0.79, spear: 1.22, general: 1.63 };
+  let visibleGround: T.Group | undefined;
   const hero = makeUnit(heroModel, 0.68);
   scene.add(hero.object);
   const enemies = new Map<number, Unit>();
-  const pool: Unit[] = [];
+  const pool: Record<EnemyKind, Unit[]> = { soldier: [], spear: [], general: [] };
   let previous: CourtyardRun['battle'] | null = null;
   let width = 0, height = 0;
 
@@ -138,6 +188,11 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
         renderer.setSize(width, height, false);
       }
       const b = run.battle;
+      if (previous !== b) {
+        if (visibleGround) scene.remove(visibleGround);
+        visibleGround = grounds.get(b.stage.model);
+        if (visibleGround) scene.add(visibleGround);
+      }
       const back = run.camera.back;
       const focus = run.camera.focus;
       camera.position.set(focus.x + back.x * Math.cos(ELEVATION) * 38,
@@ -148,7 +203,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       for (const [id, enemy] of enemies) {
         if (previous !== b || !b.enemies.some(e => e.id === id)) {
           scene.remove(enemy.object);
-          pool.push(enemy);
+          pool[enemy.kind].push(enemy);
           enemies.delete(id);
         }
       }
@@ -156,7 +211,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       for (const e of b.enemies) {
         let enemy = enemies.get(e.id);
         if (!enemy) {
-          enemy = pool.pop() ?? makeUnit(skullModel, 0.79);
+          enemy = pool[e.kind].pop() ?? makeUnit(models[e.kind], scale[e.kind], e.kind);
           enemies.set(e.id, enemy);
           scene.add(enemy.object);
         }

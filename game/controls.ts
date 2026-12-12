@@ -1,5 +1,10 @@
 import type { BattleResult } from './battle.ts';
-import { CourtyardBattle } from './battle.ts';
+import { CourtyardBattle, markHeight } from './battle.ts';
+import { Draft, linked, PAIRS } from './cards.ts';
+import type { Pick, Random } from './cards.ts';
+import type { ScoreParts } from './score.ts';
+import { FIRST_VOLUME } from './waves.ts';
+import type { Stage } from './waves.ts';
 import { clamp, FollowCamera, HEIGHT, WIDTH } from './field.ts';
 import type { ScreenPoint } from './field.ts';
 
@@ -9,7 +14,15 @@ export const executeBox = { x: 14, y: 569, w: 105, h: 53 };
 export const shockBox = { x: 127, y: 569, w: 115, h: 53 };
 export const pauseBox = { x: 250, y: 569, w: 96, h: 53 };
 export const modalButton = { x: 65, y: 458, w: 230, h: 51 };
-export type Button = 'turn' | 'execute' | 'shock' | 'pause' | 'primary';
+export const draftBoxes = [156, 250, 344].map(y => ({ x: 25, y, w: 310, h: 84 }));
+export const draftConfirm = { x: 65, y: 534, w: 230, h: 52 };
+const draftButtons = ['pick1', 'pick2', 'pick3'] as const;
+export type Button = 'turn' | 'execute' | 'shock' | 'pause' | 'primary' | typeof draftButtons[number];
+export interface RunResult extends BattleResult { stages: readonly BattleResult[] }
+export interface RunEvents {
+  onDraft?: (offer: readonly Pick[]) => void;
+  onFinish?: (result: RunResult) => void;
+}
 const buttons: [Button, Box][] = [
   ['turn', turnBox], ['execute', executeBox], ['shock', shockBox], ['pause', pauseBox],
 ];
@@ -32,12 +45,111 @@ export class CourtyardRun {
   private noticeUntil = 0;
   private contact: Contact | null = null;
   private lastTap: { point: ScreenPoint; at: number } | null = null;
-  private readonly onResult?: (result: BattleResult) => void;
+  private records: BattleResult[] = [];
+  private draft: Draft;
+  selected = -1;
+  summary: RunResult | null = null;
+  pendingLink = '';
+  private stageIndex = 0;
 
-  constructor(onResult?: (result: BattleResult) => void) {
+  private readonly onResult?: (result: BattleResult) => void;
+  private readonly random: Random;
+  private readonly events: RunEvents;
+  private readonly stages: readonly Stage[];
+
+  constructor(onResult?: (result: BattleResult) => void, random: Random = Math.random,
+    events: RunEvents = {}, stages: readonly Stage[] = FIRST_VOLUME) {
     this.onResult = onResult;
-    this.battle = new CourtyardBattle(onResult);
+    this.random = random;
+    this.events = events;
+    this.stages = stages;
+    this.draft = new Draft(random);
+    this.battle = this.makeBattle();
     this.camera.follow(this.battle.player);
+  }
+
+  get offer() { return this.draft.options; }
+  get ranks() { return this.draft.ranks; }
+  get total() {
+    return this.battle.score.total + this.records
+      .filter(record => record.stage < this.battle.stage.number)
+      .reduce((sum, record) => sum + record.total, 0);
+  }
+
+  private makeBattle() {
+    return new CourtyardBattle(result => {
+      this.records.push(result);
+      if (result.outcome === 'won') this.draft.open();
+      this.onResult?.(result);
+      if (result.outcome === 'lost') this.finish(result);
+      else if (this.offer) this.events.onDraft?.(this.offer);
+    }, {
+      stage: this.stages[this.stageIndex], health: this.records.at(-1)?.health, rage: this.records.at(-1)?.rage,
+      ranks: this.draft.ranks, orders: this.draft.nextOrders,
+    });
+  }
+
+  private finish(last: BattleResult) {
+    const parts: ScoreParts = { kills: 0, combo: 0, skill: 0, clear: 0 };
+    for (const result of this.records) {
+      parts.kills += result.parts.kills;
+      parts.combo += result.parts.combo;
+      parts.skill += result.parts.skill;
+      parts.clear += result.parts.clear;
+    }
+    const stages = Object.freeze([...this.records]);
+    this.summary = Object.freeze({ ...last, total: stages.reduce((sum, result) => sum + result.total, 0),
+      ms: stages.reduce((sum, result) => sum + result.ms, 0), kills: stages.reduce((sum, result) => sum + result.kills, 0),
+      bestChain: Math.max(...stages.map(result => result.bestChain)), parts: Object.freeze(parts), stages });
+    this.events.onFinish?.(this.summary);
+  }
+
+  previewLink(index: number) {
+    const choice = this.offer?.[index];
+    if (choice?.kind !== 'card') return undefined;
+    const projected = { ...this.ranks, [choice.id]: choice.rank };
+    return PAIRS.find(pair => !linked(this.ranks, pair) && linked(projected, pair));
+  }
+
+  // Keep the offer object as the claim token for async rewards and retries.
+  claimOffer(offer: readonly Pick[], index: number | 'all') {
+    const before = this.ranks;
+    if (this.battle.phase !== 'won' || !this.draft.claim(offer, index)) return false;
+    this.pendingLink = PAIRS.filter(pair => !linked(before, pair) && linked(this.ranks, pair))
+      .map(pair => pair.name + ' · ' + pair.hint).join(' / ');
+    this.cancel();
+    this.selected = -1;
+    this.stageIndex++;
+    if (this.stageIndex >= this.stages.length) {
+      this.finish(this.battle.result!);
+    } else {
+      this.enterBattle();
+      if (this.pendingLink) {
+        this.notice = this.pendingLink;
+        this.noticeUntil = 4500;
+      }
+    }
+    return true;
+  }
+
+  restart() {
+    this.stageIndex = 0;
+    this.records = [];
+    this.draft = new Draft(this.random);
+    this.selected = -1;
+    this.summary = null;
+    this.pendingLink = '';
+    this.enterBattle();
+  }
+
+  private enterBattle() {
+    this.cancel();
+    this.notice = '';
+    this.noticeUntil = 0;
+    this.battle = this.makeBattle();
+    this.camera.yaw = 0;
+    this.camera.follow(this.battle.player);
+    this.battle.start();
   }
 
   update(ms: number) {
@@ -69,6 +181,11 @@ export class CourtyardRun {
 
   private button(p: ScreenPoint) {
     if (this.battle.phase === 'battle') return buttons.find(([, box]) => inside(p, box))?.[0] ?? null;
+    if (this.offer) {
+      const row = draftBoxes.findIndex(box => inside(p, box));
+      if (row >= 0) return draftButtons[row];
+      return inside(p, draftConfirm) ? 'primary' : null;
+    }
     if (this.battle.phase !== 'countdown' && inside(p, modalButton)) return 'primary';
     return null;
   }
@@ -125,7 +242,7 @@ export class CourtyardRun {
     const marked = this.battle.enemies
       .filter(e => this.battle.executable(e))
       .map(e => {
-        const marker = this.camera.project(e.pos, 1.65);
+        const marker = this.camera.project(e.pos, markHeight(e.kind));
         return { e, distance: Math.hypot(p.x - marker.x, p.y - marker.y) };
       })
       .filter(({ distance }) => distance <= 24)
@@ -152,24 +269,21 @@ export class CourtyardRun {
 
   activate(button: Button) {
     const phase = this.battle.phase;
+    if (this.offer) {
+      if (button === 'primary') this.claimOffer(this.offer, this.selected);
+      else if (button === 'pick1' || button === 'pick2' || button === 'pick3') this.selected = draftButtons.indexOf(button);
+      return;
+    }
     if (button === 'primary') {
       if (phase === 'ready') this.battle.start();
       if (phase === 'paused') this.battle.resume();
-      if (phase === 'won' || phase === 'lost') {
-        this.cancel();
-        this.notice = '';
-        this.noticeUntil = 0;
-        this.battle = new CourtyardBattle(this.onResult);
-        this.camera.yaw = 0;
-        this.camera.follow(this.battle.player);
-        this.battle.start();
-      }
+      if (this.summary) this.restart();
       return;
     }
     if (phase !== 'battle') return;
     this.lastTap = null;
     if (button === 'turn') this.camera.turn(this.battle.player);
-    if (button === 'execute' && !this.battle.execute()) this.tell('靠近已亮印的骨卒');
+    if (button === 'execute' && !this.battle.execute()) this.tell('靠近已亮印的敌人');
     if (button === 'shock' && !this.battle.shock()) this.tell('怒满可放震域');
     if (button === 'pause') this.background();
   }

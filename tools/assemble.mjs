@@ -9,6 +9,32 @@ const SUPPORTED_MODEL_HASH = 'ea1aed067b9e956fea7970868584d7883fd7b690c4a8acd0f7
 const SCRIPT_UUID = '760bacce-d27c-4357-9e29-acd74ca0df53';
 const SCENE_UUID = '8cdfd3bb-514c-4648-889f-5e1bbfb71a89';
 const GAME_SCENE = '01_CourtyardBattle';
+const stages = ['01_Courtyard', '02_TwinCamp', '03_Bamboo', 'RainCourt', '05_WildGeese'];
+const models = ['Stage01', 'Stage02', 'Stage03', 'Stage04', 'Stage05', 'Wayfarer', 'Skull', 'Sentinel', 'Marshal'];
+
+function addSceneNode(target, source, name) {
+  const root = source[1]._children.find(ref => source[ref.__id__]._name === name);
+  if (!root) throw new Error('底稿缺少节点 ' + name);
+  const mapped = new Map([[1, 1]]);
+  function copy(value) {
+    if (Array.isArray(value)) return value.map(copy);
+    if (!value || typeof value !== 'object') return value;
+    if ('__id__' in value) {
+      const old = value.__id__;
+      if (!mapped.has(old)) {
+        const index = target.length;
+        mapped.set(old, index);
+        target.push(null);
+        target[index] = copy(source[old]);
+      }
+      return { __id__: mapped.get(old) };
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, copy(field)]));
+  }
+  const ref = copy(root);
+  target[ref.__id__]._active = false;
+  target[1]._children.push(ref);
+}
 
 function serializeScriptId(uuid) {
   const hex = uuid.replaceAll('-', '');
@@ -63,7 +89,12 @@ async function assemble(archive, output) {
       ver: '4.0.24', importer: 'typescript', imported: true, uuid: SCRIPT_UUID, files: [], subMetas: {}, userData: {},
     });
 
-    const objects = JSON.parse(await readFile(join(assets, '01_Courtyard.scene'), 'utf8'));
+    const sourceScenes = await Promise.all(stages.map(async name =>
+      JSON.parse(await readFile(join(assets, name + '.scene'), 'utf8'))));
+    const [objects] = sourceScenes;
+    for (let i = 1; i < sourceScenes.length; i++) addSceneNode(objects, sourceScenes[i], models[i]);
+    addSceneNode(objects, sourceScenes[2], 'Sentinel');
+    addSceneNode(objects, sourceScenes[4], 'Marshal');
     const [asset, scene] = objects;
     asset._name = GAME_SCENE;
     scene._name = GAME_SCENE;
@@ -96,11 +127,11 @@ async function assemble(archive, output) {
 
     await destinationMustBeNew(target);
     await rename(project, target);
-    const models = join(workspace, 'preview', 'public', 'models');
-    await mkdir(models, { recursive: true });
-    const names = ['Stage01.glb', 'Wayfarer.glb', 'Skull.glb'];
-    for (const name of names) await cp(join(target, 'assets', 'Models', name), join(models, name));
-    await json(join(models, 'courtyard.json'), { assets: names });
+    const previewModels = join(workspace, 'preview', 'public', 'models');
+    await mkdir(previewModels, { recursive: true });
+    const names = models.map(name => name + '.glb');
+    for (const name of names) await cp(join(target, 'assets', 'Models', name), join(previewModels, name));
+    await json(join(previewModels, 'courtyard.json'), { assets: names });
     console.log('Creator 工程 ' + (relative(workspace, target) || target));
     console.log('启动场景 assets/' + GAME_SCENE + '.scene');
     console.log('浏览器预览已识别本地底稿。');

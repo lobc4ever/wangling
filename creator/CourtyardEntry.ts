@@ -9,6 +9,7 @@ import { paintBattle } from '../game/overlay.ts';
 import type { Painting } from '../game/overlay.ts';
 import { enemyPose, heroPose } from '../game/pose.ts';
 import type { Pose } from '../game/pose.ts';
+import type { EnemyKind } from '../game/waves.ts';
 
 const { ccclass } = _decorator;
 const COLOR_CACHE = new Map<string, Color>();
@@ -98,9 +99,13 @@ function pose(node: Node, pos: Point, facing: Point, motion: Pose) {
 
 @ccclass('CourtyardEntry')
 export class CourtyardEntry extends Component {
-  readonly run = new CourtyardRun(result => this.node.emit('courtyard-result', result));
+  readonly run = new CourtyardRun(result => this.node.emit('courtyard-result', result), undefined, {
+    onDraft: offer => this.node.emit('volume-draft', offer),
+    onFinish: result => this.node.emit('volume-result', result),
+  });
   private hero!: Node;
-  private template!: Node;
+  private templates!: Record<EnemyKind, Node>;
+  private ground: Node[] = [];
   private actors!: Node;
   private hudNode!: Node;
   private displayNode!: Node;
@@ -108,8 +113,8 @@ export class CourtyardEntry extends Component {
   private battleCamera!: Camera;
   private displayCamera!: Camera;
   private paint!: GraphicsPainting;
-  private units = new Map<number, Node>();
-  private pool: Node[] = [];
+  private units = new Map<number, { node: Node; kind: EnemyKind }>();
+  private pool: Record<EnemyKind, Node[]> = { soldier: [], spear: [], general: [] };
   private previous: CourtyardRun['battle'] | null = null;
   private previousWidth = 0;
   private previousHeight = 0;
@@ -119,17 +124,20 @@ export class CourtyardEntry extends Component {
   onLoad() {
     const scene = this.node.scene!;
     const hero = scene.getChildByName('Wayfarer');
-    const template = scene.getChildByName('Skull');
+    const soldier = scene.getChildByName('Skull');
+    const spear = scene.getChildByName('Sentinel');
+    const general = scene.getChildByName('Marshal');
     const camera = this.getComponent(Camera);
-    if (!hero || !template || !camera) throw new Error('CourtyardEntry requires the original Courtyard camera, Wayfarer and Skull.');
+    if (!hero || !soldier || !spear || !general || !camera) throw new Error('请重新组装首卷工程。');
     this.hero = hero;
-    this.template = template;
+    this.templates = { soldier, spear, general };
+    this.ground = scene.children.filter(child => /^Stage0[1-5]$/.test(child.name));
     this.battleCamera = camera;
     camera.projection = Camera.ProjectionType.ORTHO;
     camera.orthoHeight = HEIGHT / (2 * METRE);
     camera.visibility &= ~Layers.Enum.UI_2D;
     for (const child of scene.children) {
-      if (/^Skull(?:_\d+)?$/.test(child.name)) child.active = false;
+      if (/^(?:Skull|Sentinel|Marshal)(?:_\d+)?$/.test(child.name)) child.active = false;
     }
     this.actors = new Node('骨卒队列');
     scene.addChild(this.actors);
@@ -235,6 +243,9 @@ export class CourtyardEntry extends Component {
   private keyDown(event: EventKeyboard) {
     switch (event.keyCode) {
       case KeyCode.ENTER: this.run.activate('primary'); break;
+      case KeyCode.DIGIT_1: this.run.activate('pick1'); break;
+      case KeyCode.DIGIT_2: this.run.activate('pick2'); break;
+      case KeyCode.DIGIT_3: this.run.activate('pick3'); break;
       case KeyCode.KEY_R: this.run.activate('turn'); break;
       case KeyCode.KEY_E: this.run.activate('execute'); break;
       case KeyCode.KEY_Q: this.run.activate('shock'); break;
@@ -255,24 +266,28 @@ export class CourtyardEntry extends Component {
     this.node.lookAt(this.aim);
     pose(this.hero, b.player, b.facing, heroPose(b));
 
-    for (const [id, node] of this.units) {
+    if (b !== this.previous) {
+      for (const ground of this.ground) ground.active = ground.name === b.stage.model;
+    }
+    for (const [id, unit] of this.units) {
       if (b !== this.previous || !b.enemies.some(e => e.id === id)) {
-        node.active = false;
-        this.pool.push(node);
+        unit.node.active = false;
+        this.pool[unit.kind].push(unit.node);
         this.units.delete(id);
       }
     }
     this.previous = b;
 
     for (const e of b.enemies) {
-      let node = this.units.get(e.id);
-      if (!node) {
-        node = this.pool.pop() ?? instantiate(this.template);
+      let unit = this.units.get(e.id);
+      if (!unit) {
+        const node = this.pool[e.kind].pop() ?? instantiate(this.templates[e.kind]);
         if (node.parent !== this.actors) this.actors.addChild(node);
         node.active = true;
-        this.units.set(e.id, node);
+        unit = { node, kind: e.kind };
+        this.units.set(e.id, unit);
       }
-      pose(node, e.pos, e.facing, enemyPose(e, b.ms));
+      pose(unit.node, e.pos, e.facing, enemyPose(e, b.ms));
     }
 
     this.paint.begin();

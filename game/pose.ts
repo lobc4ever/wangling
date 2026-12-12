@@ -19,7 +19,13 @@ export function heroPose(battle: CourtyardBattle) {
 
 export function enemyPose(enemy: Enemy, ms: number) {
   const gait = enemy.walking ? Math.sin(ms * 0.015 + enemy.id * 0.92) : 0;
-  if (enemy.warning) return { tilt: -0.16, leg: 0, arm: -1.15, yaw: -0.22 };
+  if (enemy.dash) return { tilt: 0.33, leg: 0.56, arm: -1.35, yaw: 0 };
+  if (enemy.warning) {
+    const progress = clamp((ms - enemy.warning.start) / (enemy.warning.impact - enemy.warning.start), 0, 1);
+    return { tilt: enemy.kind === 'spear' ? 0.17 : -0.16 - (enemy.kind === 'general' ? progress * 0.24 : 0),
+      leg: 0, arm: -0.65 - progress * 0.95, yaw: -0.22 };
+  }
+  if (enemy.recovering && enemy.kind === 'general') return { tilt: 0.42, leg: 0.12, arm: -0.38, yaw: 0 };
   return { tilt: enemy.walking ? 0.06 : 0, leg: gait * 0.43, arm: gait * 0.37, yaw: 0 };
 }
 export type Pose = ReturnType<typeof heroPose>;

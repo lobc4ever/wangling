@@ -238,8 +238,9 @@ function hud(p: Painting, run: CourtyardRun) {
     67, 58, 11, PALE);
   p.text(time(b.ms), 330, 37, 18, WHITE, 'right');
   p.text('气血', 26, 80, 11, PALE);
-  p.rect({ x: 59, y: 78, w: 132, h: 5 }, TRACK, 2);
-  p.rect({ x: 59, y: 78, w: 132 * b.health / 100, h: 5 }, '#ebede2', 2);
+  const barWidth = b.shield ? 112 : 132;
+  p.rect({ x: 59, y: 78, w: barWidth, h: 5 }, TRACK, 2);
+  p.rect({ x: 59, y: 78, w: barWidth * b.health / 100, h: 5 }, '#ebede2', 2);
   p.text(String(b.health) + (b.shield ? ' +' + b.shield + '盾' : ''), 240, 80, 12, WHITE, 'right');
   p.text('击破 ' + b.kills + ' / ' + b.arrivals.length, 330, 80, 12, PALE, 'right');
   p.text('得分  ' + run.total.toLocaleString('zh-CN'), 26, 103, 13, WHITE);

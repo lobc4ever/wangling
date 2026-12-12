@@ -113,6 +113,40 @@ test('59s cold restore cannot skip the last six or advance in the background', (
   assert.equal(b.phase, 'battle');
 });
 
+test('revive at second 59 preserves the final wave, then a free choice consumes the hand once', () => {
+  const { game, load, requests } = fixture();
+  const b = game.run.battle;
+  while (b.ms < 59000 && game.playing) {
+    playStep(b);
+    game.update(20);
+  }
+  assert.equal(b.ms, 59000);
+  // Isolate the deadline: inject a lethal hit even if no attacker is left.
+  b.health = 0;
+  b.score.hit();
+  (b as any).settle('lost');
+  game.action('video');
+  advance(game, 10000);
+  requests[0]('complete'); requests[0]('complete');
+  const copy = load();
+  assert.equal(copy.run.reviveUsed, true);
+  copy.action('primary');
+  advance(copy, 3990);
+  const restored = copy.run.battle;
+  assert.equal(restored.ms, 59990);
+  assert.equal(restored.health, 50);
+  assert.equal(restored.pending, 6);
+  assert.equal(copy.run.offer, null);
+  copy.update(10);
+  assert.equal(restored.enemies.length, 6);
+  assert.equal(copy.run.offer, null);
+  clear(copy);
+  assert.equal(restored.score.parts.clear, 100);
+  copy.action('pick1'); copy.action('primary'); copy.action('primary');
+  assert.equal(copy.run.battle.stage.number, 2);
+  assert.equal(copy.run.reviveUsed, true);
+});
+
 test('locked hand survives reload, cancel, load failure and double tap, free choice beats late completion', () => {
   const { game, load, requests } = fixture();
   clear(game);

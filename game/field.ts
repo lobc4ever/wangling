@@ -59,3 +59,21 @@ export function portrait(width: number, height: number) {
   const scale = Math.min(width / WIDTH, height / HEIGHT);
   return { scale, left: (width - WIDTH * scale) / 2, top: (height - HEIGHT * scale) / 2 };
 }
+
+// WeChat reports top-left coordinates in logical pixels. Both cameras and touch
+// events use the physical render surface, which can have a different DPR.
+export function safePortrait(width: number, height: number, area: {
+  windowWidth: number; windowHeight: number;
+  safeArea?: { left: number; top: number; right: number; bottom: number };
+}, menuBottom = 0) {
+  const { windowWidth: w, windowHeight: h } = area;
+  const safe = area.safeArea ?? { left: 0, top: 0, right: w, bottom: h };
+  const top = Math.max(safe.top, menuBottom > 0 && menuBottom < h / 3 ? menuBottom + 4 : 0);
+  const left = Math.max(0, safe.left);
+  const right = Math.min(w, safe.right), bottom = Math.min(h, safe.bottom);
+  if (!(w > 0 && h > 0 && right > left && bottom > top)) return portrait(width, height);
+  const viewport = portrait((right - left) * width / w, (bottom - top) * height / h);
+  viewport.left += left * width / w;
+  viewport.top += top * height / h;
+  return viewport;
+}

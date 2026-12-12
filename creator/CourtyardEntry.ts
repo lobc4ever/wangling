@@ -8,7 +8,7 @@ import { Journey } from '../game/journey.ts';
 import { environment, localHost, wechatHost } from '../game/platform.ts';
 import { BOARD } from '../game/standings.ts';
 import type { CourtyardRun } from '../game/controls.ts';
-import { ELEVATION, HEIGHT, METRE, portrait, WIDTH } from '../game/field.ts';
+import { ELEVATION, HEIGHT, METRE, portrait, safePortrait, WIDTH } from '../game/field.ts';
 import type { Point } from '../game/field.ts';
 import type { Painting } from '../game/overlay.ts';
 import { atlasMotion, enemyPose, heroPose } from '../game/pose.ts';
@@ -233,7 +233,7 @@ export class CourtyardEntry extends Component {
   }
 
   private hide() { this.book.background(); }
-  private show() { this.journey.foreground(); }
+  private show() { this.previousWidth = 0; this.journey.foreground(); }
 
   private drawBoard(dt: number) {
     const canvas = 'canvas' in this.host ? this.host.canvas as HTMLCanvasElement : undefined;
@@ -286,6 +286,10 @@ export class CourtyardEntry extends Component {
       this.viewport.left += leftInset;
       this.viewport.top += height - bottomInset - safeHeight;
     }
+    try {
+      const info = this.api?.getWindowInfo?.();
+      if (info) this.viewport = safePortrait(width, height, info, this.api?.getMenuButtonBoundingClientRect?.().bottom);
+    } catch { /* Older runtimes use Creator's safe area. */ }
     const { left, top, scale } = this.viewport;
     const rect = new Rect(left / width, (height - top - HEIGHT * scale) / height, WIDTH * scale / width, HEIGHT * scale / height);
     this.battleCamera.rect = rect;

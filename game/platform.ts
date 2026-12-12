@@ -16,6 +16,9 @@ type Callback = { success(): void; fail(): void };
 interface OpenContext { canvas: HTMLCanvasElement; postMessage(data: object): void }
 interface Network { isConnected: boolean }
 export interface Wechat {
+  getWindowInfo?(): { windowWidth: number; windowHeight: number;
+    safeArea?: { left: number; right: number; top: number; bottom: number } };
+  getMenuButtonBoundingClientRect?(): { bottom: number };
   getStorageSync(key: string): string;
   setStorageSync(key: string, data: string): void;
   getOpenDataContext?(): OpenContext;
@@ -67,6 +70,7 @@ export function feedback(api?: Wechat): Host['feedback'] {
 export function wechatHost(api: Wechat, config = typeof GameGlobal === 'undefined' ? {} : GameGlobal.yanjin ?? {}) {
   let domain: OpenContext | undefined;
   const host: Host & { canvas?: HTMLCanvasElement } = {
+    hasSlot: kind => !!config[kind],
     read: () => api.getStorageSync(SAVE_KEY),
     write: data => api.setStorageSync(SAVE_KEY, data),
     feedback: feedback(api),

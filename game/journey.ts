@@ -14,6 +14,7 @@ export interface Host {
   read(): string | null;
   write(data: string): void;
   video?: (kind: Reward, done: (result: Outcome) => void) => () => void;
+  hasSlot?: (kind: Reward) => boolean;
   authorize?: () => Promise<Access>;
   sync?: (best: RecordScore | null, show: boolean, page: number) => void;
   friends?: PlayerScore[];
@@ -115,6 +116,9 @@ export class Journey {
   }
 
   get pending() { return !!this.request; }
+  get videoAvailable() {
+    return !!this.host.video && (this.host.hasSlot?.(this.run.offer ? 'all' : 'revive') ?? true);
+  }
   get hasSave() { return !!this.active; }
   get links() { return PAIRS.filter(pair => linked(this.run.ranks, pair)).map(pair => pair.name); }
   get shareText() {
@@ -183,7 +187,7 @@ export class Journey {
     const offer = run.offer;
     const battle = run.battle;
     if (!this.active || this.pending || (!offer && (!run.down || run.reviveUsed))) return;
-    if (!this.host.video) { this.message = '视频暂不可用'; return; }
+    if (!this.host.video || !this.videoAvailable) { this.message = '视频暂不可用'; return; }
     const token: Journey['request'] = {};
     this.request = token;
     this.message = '';

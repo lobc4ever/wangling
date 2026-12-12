@@ -2,6 +2,8 @@ node_modules/
 dist/
 preview/public/models/
 creator-playtest*/
+candidate*/
+*.local.zip
 playwright-report/
 test-results/
 evidence/

@@ -25,7 +25,7 @@ const back = item('back', '返回', 536, true);
 function controls(j: Journey): Item[] {
   const r = j.run;
   const video = (name: string, y: number) =>
-    item('video', j.pending ? '等待视频确认…' : name, y, false, 34, 292, j.pending || !j.host.video);
+    item('video', j.pending ? '等待视频确认…' : name, y, false, 34, 292, j.pending || !j.videoAvailable);
   switch (j.screen) {
     case 'hall':
       return [item('primary', !j.hasSave ? '开始突围' : r.offer ? '继续择艺' : r.down ? '继续倒地选择' :
@@ -46,7 +46,7 @@ function controls(j: Journey): Item[] {
       if (r.offer) return [
         ...draftBoxes.map((box, i) => ({ ...item((['pick1','pick2','pick3'] as const)[i], '', box.y), ...box })),
         item('primary', r.selected >= 0 ? '免费选这项' : '轻点选牌', 511, true, 25, 150, r.selected < 0),
-        item('video', j.pending ? '等待确认…' : '看视频全拿', 511, false, 185, 150, j.pending || !j.host.video),
+        item('video', j.pending ? '等待确认…' : '看视频全拿', 511, false, 185, 150, j.pending || !j.videoAvailable),
         item('hall', '保存离开', 571, false, 25, 112)];
       if (r.down) return [item('settle', '直接结算', 344, true), video('看视频原地复活', 400), item('hall', '保存离开', 483)];
       if (r.battle.phase === 'paused') return [item('primary', '继续', 324, true),
@@ -124,7 +124,7 @@ export class Book {
       p.text(box.text, box.x + box.w / 2, box.y + box.h / 2, 16,
         box.disabled ? (pick ? '#c0cac3' : moss) : dark || pick ? paper : ink, 'center');
     }
-    const hint = j.storageError || j.message || ((pick || (run.down && j.screen === 'play')) && !j.host.video
+    const hint = j.storageError || j.message || ((pick || (run.down && j.screen === 'play')) && !j.videoAvailable
       ? '视频暂不可用' : j.host.demo ? '本地模拟' : '');
     if (hint) p.text(hint, pick ? 245 : middle, pick ? 592 : 618, 11, paper, 'center');
   }

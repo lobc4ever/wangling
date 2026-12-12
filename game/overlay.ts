@@ -1,3 +1,4 @@
+import { brush, spatter } from './brush.ts';
 import { CRESCENT_DEGREES, markHeight, warningsFor } from './battle.ts';
 import type { Effect, Enemy, Warning } from './battle.ts';
 import { CARDS, linked, ORDERS, PAIRS } from './cards.ts';
@@ -71,13 +72,9 @@ function impact(p: Painting, run: CourtyardRun, e: Effect) {
     const dir = Math.atan2(h.away.z, h.away.x) + run.camera.yaw;
     const at = (a: number,r: number) => ({x:q.x+Math.cos(a)*r, y:q.y+Math.sin(a)*r});
     if (!run.reducedEffects && i < 8) {
-      for (let j=0; j<(heavy ? 8 : 5); j++) {
-        const a = dir + Math.sin(j * 8 + h.id) * 1.88;
-        const r = (j % 3 + 1) * (3 + 12*t) * (heavy ? 1.3 : 1);
-        const end = at(a,r);
-        p.path([at(a,r*0.64),end],j%3 ? '#14221fe0' : spark, Math.max(0.3,(1-t)*(j%3+1)));
-        if (j%2) p.rect({x:end.x+3,y:end.y+3,w:2.3*(1-t),h:2.3*(1-t)},deep);
-      }
+      spatter(p,q,dir,t,h.id,heavy ? 52:34);
+      const mark=[at(dir-1.26,size*1.45),q,at(dir+1.88,size*1.6)];
+      brush(p,mark,size*0.42,deep,spark);
     }
     const cut = [at(dir-1.15,size*0.85),at(dir+1.99,size*1.27)];
     p.path(cut,deep,Math.max(0.6,size*0.54));
@@ -104,7 +101,11 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
     const side = { x: -along.z, z: along.x };
     const tip = add(e.pos, along, e.radius);
     const edge = (origin: Point, sign: number) => run.camera.project(add(origin, side, sign*(e.amount ?? 0)),0.05);
-    line([edge(e.pos,-1),edge(tip,-1),edge(tip,1),edge(e.pos,1)],solid ? 3 : 1.15);
+    for(const sign of [-1,1]) {
+      const trace=Array.from({length:11},(_,i)=>edge(add(e.pos,along,e.radius*i/10),sign*(1-i*0.037)));
+      brush(p,trace,(solid?9:3)*(1-t),'#0e2424ed',ivory);
+    }
+    line([edge(e.pos,-1),edge(tip,-1),edge(tip,1),edge(e.pos,1)],solid ? 2 : 1.15);
     return;
   }
   if (e.kind === 'auto' || e.kind === 'crescent' || e.kind === 'return') {
@@ -115,28 +116,42 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
     // Complete hit boundary at contact. Erase the trailing end, never grow into range.
     const tail = Math.min(22, Math.floor(23*t));
     const shown = points.slice(tail);
-    if (solid) {
-      const ink = heavy ? bronze : '#ffefc0';
-      const trail = (depth: number) => shown.map((_,i) => {
-        const offset = (tail+i)/24;
-        const a = start + (reverse ? -1 : 1)*sweep*offset;
-        const brush = (0.05 + Math.sin(Math.PI*i/(shown.length-1)) * (0.45 + offset)) * (1-t);
-        const r = e.radius - depth*brush;
-        return run.camera.project(add(e.pos,{x:Math.cos(a),z:Math.sin(a)},r),0.045);
+    // Keep the measured outer arc clean. Lay the split bristles inside the hit sector.
+    line(shown,solid ? heavy ? 2.6:1.7:0.96,heavy ? bronze:ivory);
+    if (shown.length>2) {
+      const width=(solid ? heavy ? 14 : e.kind==='auto' ? 7 : 12 : 2.4)*(1-t);
+      const center=run.camera.project(e.pos,0.045);
+      const belly=shown.map((q,i)=>{
+        const w=width*(0.04+0.88*Math.sin(i*Math.PI/(shown.length-1)));
+        const k=w/(Math.hypot(q.x-center.x,q.y-center.y)||1);
+        return {x:q.x+(center.x-q.x)*k,y:q.y+(center.y-q.y)*k};
       });
-      const width = heavy ? 0.56 : e.kind === 'auto' ? 0.31 : 0.44;
-      p.polygon?.([...shown,...trail(width).reverse()],'#132420e0');
-      p.polygon?.([...shown,...trail(width*0.6).reverse()],ivory);
-      line(shown,heavy ? 2.4 : 1.55,ink);
-      if (tail < 18) {
-        p.path(trail(width*0.86).slice(1,-3),ink,(heavy ? 1.62 : 0.9)*(1-t));
-        p.path(trail(width*1.33).slice(2,-2),'#142421b0',1.1*(1-t));
+      brush(p,belly,width,solid?'#0d1c1ef5':'#1b2d2e8c',heavy?bronze:ivory,e.beat);
+      if(solid) {
+        // Residual beads break away from the stroke along its tangent.
+        for(let i=3;i<shown.length-1;i+=4) {
+          const q=shown[i], r=shown[i+1];
+          const d=Math.hypot(q.x-r.x,q.y-r.y)||1;
+          for(let k=0;k<3;k++) {
+            const velocity=(1+Math.cos((tail+i)*17+k*5)*0.54)*(5+16*t);
+            const x=q.x+((r.x-q.x)*velocity-(r.y-q.y)*(k-1)*6)/d;
+            const y=q.y+((r.y-q.y)*velocity+(r.x-q.x)*(k-1)*6)/d;
+            const size=(0.55+0.41*k)*(1-t);
+            p.rect({x:x-size,y:y-size,w:size*2,h:size*2},k===1?ivory:'#0d2224cd',size);
+          }
+        }
+        const a=shown[shown.length-2], end=shown[shown.length-1];
+        spatter(p,end,Math.atan2(end.y-a.y,end.x-a.x),t,2,heavy ? 46:28);
       }
-    } else line(shown,1.25);
+    }
     return;
   }
   if (e.kind === 'execute' && e.from) {
-    line([run.camera.project(e.from,0.55),run.camera.project(e.pos,0.55)],5,bronze);
+    const from=e.from;
+    brush(p,Array.from({length:12},(_,i)=>run.camera.project({
+      x:from.x+(e.pos.x-from.x)*i/11,z:from.z+(e.pos.z-from.z)*i/11},0.52+0.46*Math.sin(i*0.29))),
+      11*(1-t),'#111f20',bronze);
+    line([run.camera.project(from,0.55),run.camera.project(e.pos,0.55)],3,bronze);
     const q = run.camera.project(e.pos,0.9);
     for (const k of [-1,1]) line([{x:q.x-22*k,y:q.y+16},{x:q.x+24*k,y:q.y-22}],4);
     return;
@@ -144,13 +159,21 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
   if (e.kind === 'roll') {
     if (age >= 240) return;
     const behind = run.camera.project(e.pos,0.22), at = run.camera.project(run.battle.player,0.22);
-    for (const d of [-4,4]) p.path([{x:behind.x+d,y:behind.y},{x:at.x+d,y:at.y}],'#f6fce0ad',1.8);
+    brush(p,Array.from({length:9},(_,i)=>({x:behind.x+(at.x-behind.x)*i/8,
+      y:behind.y+(at.y-behind.y)*i/8})),7*(1-age/240),'#142a2c91','#f6fce0ad');
     return;
   }
   if (e.contacts) {
     line(arc(run,e.pos,e.radius),solid ? heavy ? 5.4 : 3.5 : 1.1, heavy ? bronze : ivory);
     if (solid && e.kind !== 'echo') {
-      const radius = e.radius * (0.6 + t*0.56);
+      const lobes=e.kind==='shock'?5:3;
+      for(let k=0;k<lobes;k++) {
+        const a=(k/lobes+t*0.12)*Math.PI*2;
+        const curl=arc(run,e.pos,e.radius*(0.87-0.07*(k%2)),a,Math.PI*2.13/lobes);
+        brush(p,curl,(heavy?14:8)*(1-t),'#102225ee',k%2?ivory:bronze,k);
+        spatter(p,curl[19],a+run.camera.yaw+1.4,t,k,34);
+      }
+      const radius = e.radius * (0.6 + t*0.4);
       p.path(arc(run,e.pos,radius),'#213c39a8',5*(1-t),true);
       p.path(arc(run,e.pos,radius*0.96),ivory,2*(1-t),true);
     }
@@ -233,13 +256,6 @@ function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning) {
 
 function field(p: Painting, run: CourtyardRun) {
   const battle = run.battle;
-  for (const bounds of [battle.stage.bounds, ...battle.stage.obstacles]) {
-    const bound = [
-      { x: bounds.left, z: bounds.north }, { x: bounds.right, z: bounds.north },
-      { x: bounds.right, z: bounds.south }, { x: bounds.left, z: bounds.south },
-    ].map(c => run.camera.project(c));
-    p.path(bound, '#fcfcf389', 1.2, true);
-  }
   if (battle.ms >= MINIMUM_MS - 2500 && battle.ms < MINIMUM_MS) {
     for (const arrival of battle.arrivals.filter(a => isBoss(a.kind))) {
       const center = battle.stage.routes[arrival.route][0];

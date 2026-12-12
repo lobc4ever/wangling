@@ -20,20 +20,20 @@ export function heroPose(b: CourtyardBattle, swipe?: Point) {
   if (b.phase === 'lost') return { ...rest, tilt: -1.32, facing };
   if (a?.kind === 'roll' && age < 240) {
     const t = age / 240, tuck = Math.sin(t * Math.PI), turn = smooth(t) * 2 * Math.PI;
-    return { ...rest, tilt: turn, lift: 0.59 * (1 - Math.cos(turn)) + 0.16 * tuck,
+    return { ...rest, tilt: turn, lift: 0.45 * (1 - Math.cos(turn)) + 0.14 * tuck,
       leg: -0.65 * tuck, arm: -1.14 * tuck, left: -0.94 * tuck, cloth: -0.5 * tuck, facing };
   }
   if (b.chargeAt !== null || swipe) {
     const pull = b.chargeAt === null ? 0.75 : clamp((b.ms - b.chargeAt) / 820, 0.28, 1);
     return { ...rest, tilt: -0.19 * pull, leg: -0.38, lift: -0.06, arm: -1.64 * pull,
-      left: -0.62, yaw: 0.63 * pull, twist: 0.9 * pull, cloth: -0.42, facing: swipe ?? facing };
+      left: -0.62, yaw: 1.81 * pull, twist: 0.88 * pull, cloth: -0.42, facing: swipe ?? facing };
   }
   if (a && age < 540) {
     const t = Math.max(0, age - (a.hold ?? 0));
     const life = a.kind === 'shock' ? 470 : a.kind === 'execute' ? 320 : a.kind === 'charge' ? 310
       : a.kind === 'crescent' ? 275 : a.beat === 2 ? 255 : 164;
     const weight = 1 - smooth(t / life);
-    const follow = Math.sin(Math.PI * clamp(t / life, 0, 1));
+    const follow = smooth(t / (life*0.38)) * (1-smooth((t/life-0.42)/0.58));
     if (weight && a.kind === 'hit') {
       return { ...m, facing, tilt: -0.43 * weight, lean: 0.25 * weight, arm: -0.5, left: -0.75 };
     }
@@ -44,13 +44,13 @@ export function heroPose(b: CourtyardBattle, swipe?: Point) {
       facing = vector(a.angle);
       m.arm = m.arm * (1 - weight) - weight * (overhead ? 1.68 : 1.1) + 0.36 * follow;
       m.left = -0.46 * weight + follow * 0.66;
-      // The source mesh points toward local -X. Lead with the hand along +Z at contact.
-      m.yaw = (1.12 + reverse * 0.41) * weight - reverse * (overhead ? 0.14 : 0.52) * follow;
-      m.twist = -reverse * (weight * 0.36 + follow * (wide ? 1.27 : 0.58));
+      // Counter-rotate the wrist and the torso to present the edge along +Z at contact.
+      m.yaw = (1.44 + reverse * 0.26) * weight - reverse * (overhead ? 0.21 : 0.61) * follow;
+      m.twist = -reverse * (weight * 0.25 + follow * (wide ? 1.1 : 0.65));
       m.tilt = weight * (overhead ? 0.52 : wide ? 0.33 : 0.24);
       m.lean = reverse * (wide ? 0.28 : 0.15) * weight;
       m.cloth += reverse * (weight * 0.35 + follow * 0.63);
-      m.leg = m.leg * 0.58 + reverse * 0.35 * weight;
+      m.leg = m.leg * (1-weight*0.55) + reverse * 0.41 * weight;
       if (a.kind === 'shock') {
         m.leg = -0.57 * weight; m.left = m.arm = -1.76 * weight;
         m.lift = -0.11 * weight; m.twist = (1 - weight) * Math.PI * 2; m.lean = 0;
@@ -60,7 +60,9 @@ export function heroPose(b: CourtyardBattle, swipe?: Point) {
   const prep = b.windup;
   if (prep && age > 135) {
     const pull = prep.amount * (prep.beat === 1 ? -1 : 1);
-    m.twist = -0.73 * pull; m.yaw = 0.56 * prep.amount - 0.44 * pull; m.arm = -1.25 * prep.amount;
+    m.twist += (0.89 * Math.sign(pull) - m.twist) * prep.amount;
+    m.yaw += (1.16 + Math.sign(pull) * 0.72 - m.yaw) * prep.amount;
+    m.arm += (-1.25 - m.arm) * prep.amount;
     m.lean = -0.28 * pull; m.cloth -= 0.5 * pull; facing = prep.toward;
   }
   return { ...m, facing };

@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { Journey } from '../game/journey.ts';
 import { playStep } from './campaign-replay.ts';
-if (!process.argv[2]) throw Error('需要解压后的 v0.5.0-rc.1 源码目录');
+if (!process.argv[2]) throw Error('需要解压后的 v0.6.0-rc.1 源码目录');
 const { Journey: Old } = await import(pathToFileURL(resolve(process.argv[2],'game/journey.ts')).href);
 let slot;
 const old = new Old({read:()=>undefined, write:s=>slot=s},{},undefined,199);

@@ -19,8 +19,8 @@ const server = createServer(async (req, res) => {
     res.end(data);
   } catch { res.writeHead(404); res.end(); }
 });
-server.listen(4208, '127.0.0.1', () => {
-  const url = 'http://127.0.0.1:4208/';
+server.listen(4209, '127.0.0.1', () => {
+  const url = 'http://127.0.0.1:4209/';
   console.log(url, '· Ctrl+C 退出');
   if (process.platform === 'win32' && process.argv.includes('--open')) {
     spawn('explorer.exe', [url], { windowsHide: true, stdio: 'ignore' });

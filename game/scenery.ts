@@ -17,47 +17,31 @@ const stroke = (p: Painting, x: number, y: number, dx: number, dy: number, ink: 
 function ferry(p: Painting, run: CourtyardRun, sec: number) {
   const { camera } = run;
   const project = (x: number, z: number) => camera.project({x,z});
-  // A sinuous waterline anchored in the map, with broken lines of foam.
-  const bank = (z: number) => -6.35 + 1.12 * Math.sin(z * 0.61) + 0.28 * Math.cos(z * 1.65) - (z + 5) * 0.19 + 1.1*Math.exp(-((z+13.2)**2)/6);
-  const wave = (offset: number) => Array.from({ length: 65 }, (_, i) => {
-    const z = camera.focus.z - 20 + i * 0.625;
-    return project(bank(z) + offset + 0.06 * Math.sin(sec * 2 + i), z);
-  });
-  const fill = (edge: number, ink: string) => p.polygon?.([...wave(edge),
-    project(-36,camera.focus.z+20),project(-36,camera.focus.z-20)],ink);
-  fill(0.05,'#539b9a4d');
-  fill(-0.21,'#286a7454');
-  fill(-1.06,'#15495655');
-  fill(-2.5,'#173d4944');
-  p.path(wave(-0.55), '#faffee78', 2);
-  p.path(wave(0), '#fffce897', 2);
-  for (let i = 0; i < 64; i++) {
-    const z = i * 0.71 - 25 + 0.16 * Math.sin(i + sec);
-    const x = bank(z) - 0.38 - (i * 3.67 % 6);
-    const q = project(x, z);
-    if (q.x > -40 && q.x < 380 && q.y > 0 && q.y < HEIGHT)
-      p.path([q, project(x + 0.1, z + 0.16), project(x - 0.06, z + 0.54 + i % 4 * 0.13)], '#efffedaa', i % 2 + 0.65);
+  const edge=run.battle.stage.bounds.left;
+
+  const boat = (x: number, z: number) => project(edge-1.58+x, -8.9 + z + 0.05 * Math.sin(sec * 1.5));
+  const center=boat(0,0);
+  if(center.x > -55 && center.x < WIDTH+55 && center.y > -55 && center.y<HEIGHT+55) {
+    const hull = [boat(-0.36,-1.79),boat(-0.49,-1.3),boat(-0.4,-0.2),boat(0.06,1.3),
+      boat(0.6,1.86),boat(0.69,1.38),boat(0.5,0.18),boat(0.12,-1.32)];
+    p.polygon?.(hull,'#302e26');
+    p.path(hull,'#182922',1.3,true);
+    const boards = [boat(-0.31,-1.38),boat(-0.23,-0.28),boat(0.17,1.11),
+      boat(0.52,1.48),boat(0.35,0.13),boat(0.04,-1.1)];
+    p.polygon?.(boards,'#a0855f');
+    p.path(boards,'#e9c48d',0.9,true);
+    for (let i=0; i<8; i++) {
+      const z = -0.98 + i * 0.17, x = -0.13 + i * 0.047;
+      p.path([boat(x-0.39,z+0.14),boat(x-0.26,z-0.08),boat(x+0.14,z-0.21),boat(x+0.39,z-0.12)],
+        i%3 ? '#675641' : '#433a2c',4.3);
+      p.path([boat(x-0.26,z-0.08),boat(x+0.14,z-0.21),boat(x+0.39,z-0.12)],'#cbb082',1);
+    }
+    p.path([boat(0.86,0.13),boat(-0.29,1.84)], '#514332', 1.65);
+    p.path([boat(0.6,1.86),boat(0.81,1.57),boat(1.29,1.61)],'#403d2c',0.72);
   }
-  const boat = (x: number, z: number) => project(-5.6 + x, -13.2 + z + 0.05 * Math.sin(sec * 1.5));
-  const hull = [boat(-0.36,-1.79),boat(-0.49,-1.3),boat(-0.4,-0.2),boat(0.06,1.3),
-    boat(0.6,1.86),boat(0.69,1.38),boat(0.5,0.18),boat(0.12,-1.32)];
-  p.polygon?.(hull,'#302e26');
-  p.path(hull,'#182922',1.3,true);
-  const boards = [boat(-0.31,-1.38),boat(-0.23,-0.28),boat(0.17,1.11),
-    boat(0.52,1.48),boat(0.35,0.13),boat(0.04,-1.1)];
-  p.polygon?.(boards,'#a0855f');
-  p.path(boards,'#e9c48d',0.9,true);
-  for (let i=0; i<8; i++) {
-    const z = -0.98 + i * 0.17, x = -0.13 + i * 0.047;
-    p.path([boat(x-0.39,z+0.14),boat(x-0.26,z-0.08),boat(x+0.14,z-0.21),boat(x+0.39,z-0.12)],
-      i%3 ? '#675641' : '#433a2c',4.3);
-    p.path([boat(x-0.26,z-0.08),boat(x+0.14,z-0.21),boat(x+0.39,z-0.12)],'#cbb082',1);
-  }
-  p.path([boat(0.86,0.13),boat(-0.29,1.84)], '#514332', 1.65);
-  p.path([boat(0.6,1.86),boat(0.81,1.57),boat(1.29,1.61)],'#403d2c',0.72);
   for (let i = 0; i < 12; i++) {
     const z = -22 + i * 3.1;
-    const q = project(bank(z) + 0.08, z);
+    const q = project(edge - 0.12, z);
     if (q.x < -20 || q.x > 380 || q.y < 0 || q.y > HEIGHT) continue;
     for (let j = -2; j < 3; j++) {
       const sway = 3 * Math.sin(i + sec);
@@ -136,14 +120,14 @@ function weather(p: Painting, run: CourtyardRun, sec: number, shade: string) {
 export function landscape(p: Painting, run: CourtyardRun) {
   const b = run.battle;
   const [tint, light, shade] = themes[b.stage.model as keyof typeof themes];
-  p.rect({x:0,y:0,w:WIDTH,h:HEIGHT},tint);
+  p.rect({x:0,y:0,w:WIDTH,h:HEIGHT},tint.slice(0,7)+'0c');
   if (!run.reducedEffects) weather(p,run,b.ms/1000,shade);
   // Cool perimeter, light paper around the fight. Figures render after these two washes.
-  for (let i=0;i<14;i++) {
-    const h = 76 + i*9;
+  for (let i=0;i<7;i++) {
+    const h = 76 + i*18;
     p.rect({x:0,y:0,w:WIDTH,h},shade+'05');
     p.rect({x:0,y:HEIGHT-h,w:WIDTH,h},shade+'05');
-    for (const x of [0,WIDTH-4-i*3]) p.rect({x,y:0,w:4+i*3,h:HEIGHT},shade+'03');
+    for (const x of [0,WIDTH-4-i*6]) p.rect({x,y:0,w:4+i*6,h:HEIGHT},shade+'03');
   }
   const shadow = (q: ScreenPoint, hero=false) => {
     if (q.x < -30 || q.x > WIDTH+30 || q.y < 0 || q.y > HEIGHT+45) return;

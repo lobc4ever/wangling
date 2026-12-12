@@ -57,11 +57,29 @@ async function pressure() {
   });
 }
 
+export function turnSequence(run,frame) {
+  if(!frame) run.restart();
+  else run.update(20);
+  const b=run.battle;
+  const redirect = (x,z)=>b.move({x:b.player.x+x,z:b.player.z+z});
+  if(frame===0) redirect(2,0);
+  if(frame===9) redirect(0,-3);
+  if(frame===16) redirect(-2,0);
+  if(frame===24) redirect(0,2);
+  if(frame===32) redirect(1,0);
+  if(frame===41) redirect(-1,0);
+  if(frame===45) run.press(1,{x:180,y:393});
+  if(frame===47) run.drag(1,{x:180,y:262});
+  if(frame===50) run.release(1,{x:180,y:262});
+  if(frame===67) redirect(1,1);
+  if(frame===80) redirect(0,-2);
+}
+
 async function setupFilm() {
   const { director, Director } = await System.import('cc');
   // The unmodified game schedules its own sounds. Render the same Web Audio nodes against
   // the capture clock, not against the time the PNG encoder or disk happened to take.
-  const audio = new OfflineAudioContext(1,48000*14,48000);
+  const audio = new OfflineAudioContext(1,48000*26,48000);
   const clock = { time:0 };
   const virtual = new Proxy(audio,{get(target,k) {
     if (k === 'currentTime') return clock.time;
@@ -75,7 +93,25 @@ async function setupFilm() {
   window.grabFrame = async index => {
     const part = Math.floor(index/100), frame = index%100;
     clock.time = index/50;
-    if (!frame) {
+    if (part>=8) {
+      if (!frame) {
+        const sound=entry.journey.host.feedback;
+        entry.journey.host.feedback=undefined;
+        run.restart();
+        for(let n=8;n<part;n++) {
+          while(run.battle.phase==='battle' && run.battle.ms<130000) {
+            replay.playStep(run.battle); run.update(20);
+          }
+          if(!run.offer || !run.claimOffer(run.offer,0)) throw Error('no stage for film');
+        }
+        entry.journey.host.feedback=sound;
+        const b=run.battle;
+        const x=part===8 || part===10 ? -20 : 20;
+        b.move({x,z:b.player.z});
+      } else run.update(20);
+      if(frame===82) run.activate('turn');
+    } else if (part===7) turnSequence(run,frame);
+    else if (!frame) {
       run.restart();
       if (part === 5 || part === 6) {
         // Pre-roll real enemies and acquire rage through gameplay, without adding any stats.
@@ -107,6 +143,7 @@ async function setupFilm() {
     const canvas = document.querySelector('#GameCanvas');
     return new Promise(resolve => director.once(Director.EVENT_AFTER_DRAW, () =>
       resolve({ png:canvas.toDataURL('image/png').split(',')[1], ms:b.ms, kills:b.kills, hp:b.health,
+        stage:b.stage.number, player:{...b.player}, yaw:run.camera.yaw, focus:{...run.camera.focus},
         effects:b.effects.filter(e=>e.at>=b.ms-10).map(e=>e.kind) })));
   };
   window.grabAudio = async () => {
@@ -129,16 +166,17 @@ export async function measure({evalPage,screenshots,send,mode}) {
     console.log(summary);
     if (report.count !== 24 || report.ms !== 60000 || !report.attacks || !report.threats) throw Error('pressure sample');
   } else if (mode === 'film') {
+    await evalPage('window.turnSequence = ('+turnSequence.toString()+'); true;');
     await evalPage('('+setupFilm.toString()+')()');
     const log = [];
-    for(let n=0;n<700;n++){
+    for(let n=0;n<1300;n++){
       const {png,...record} = await evalPage('grabFrame('+n+')');
-      await save('f'+String(n).padStart(3,'0')+'.png',Buffer.from(png,'base64'));
+      await save('f'+String(n).padStart(4,'0')+'.png',Buffer.from(png,'base64'));
       log.push(record);
     }
     const pcm = await evalPage('grabAudio()');
     await save('sound.pcm',Buffer.from(pcm,'base64'));
     await save('frames.json',JSON.stringify(log));
-    console.log('700 frames at 50 Hz', log.filter(r=>r.effects.length));
+    console.log('1300 frames at 50 Hz', log.filter(r=>r.effects.length));
   } else throw Error('use YANJIN_CAPTURE=film or fps');
 }

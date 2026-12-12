@@ -15,6 +15,7 @@ const server = creator ? await preview({
   configFile: false, build: { outDir: resolve(creator) }, preview: { host: '127.0.0.1', port: 0 },
 }) : await createServer({
   configFile: resolve('preview/vite.config.ts'),
+  publicDir: stageAssets==='placeholder' ? false : undefined,
   server: { port: 0 },
   plugins: [{
     name: 'campaign-smoke',
@@ -131,7 +132,52 @@ try {
     await until(() => evalPage("entry.run.battle.phase === 'battle'"));
     await capture('opening');
   }
-  if (creator && process.env.YANJIN_CAPTURE) {
+  if (process.env.YANJIN_CAPTURE==='banks' && creator) {
+    // Inspect the movement limit under the actual camera in reduced-effects mode.
+    const checks=[];
+    for(let n=0;n<5;n++) {
+      const row=await evalPage(`(() => {
+        const run=entry.run;
+        if(${n}===0) run.restart();
+        else {
+          while(run.battle.phase==='battle' && run.battle.ms<130000) {
+            replay.playStep(run.battle); run.update(20);
+          }
+          if(!run.offer || !run.claimOffer(run.offer,0)) throw Error('stage change');
+        }
+        const b=run.battle, saved=structuredClone(run.snapshot());
+        window.restoreBank=()=>{ run.restore(saved); run.battle.resume(); run.battle.advance(3000); };
+        run.reducedEffects=true;
+        const o=b.stage.obstacles[0];
+        const x=o?o.right:b.stage.bounds.left;
+        const z=o?(o.south+o.north)*0.5:b.player.z;
+        b.player={x:x+0.7,z};
+        b.move({x:x-1,z});
+        for(let i=0;i<16;i++) run.update(20);
+        return {stage:b.stage.number,edge:x,stopped:b.player.x,z:b.player.z,obstacle:!!o};
+      })()`);
+      assert.ok(Math.abs(row.stopped-row.edge)<0.051);
+      checks.push(row);
+      await capture('limit-'+row.stage);
+      assert.ok(await evalPage('entry.terrain.active'));
+      await evalPage("entry.run.activate('turn')");
+      await capture('turn-'+row.stage);
+      await evalPage("restoreBank(); entry.run.reducedEffects=false; true;");
+    }
+    assert.deepEqual(errors,[]);
+    console.log(checks);
+    await writeFile(join(screenshots,'bounds.json'),JSON.stringify(checks,null,2));
+  } else if (process.env.YANJIN_CAPTURE==='turn') {
+    await send('Emulation.setDeviceMetricsOverride', {width:360,height:640,deviceScaleFactor:2,mobile:true});
+    const { turnSequence } = await import('./battle-capture.mjs');
+    await evalPage('window.turnSequence = ('+turnSequence.toString()+'); true;');
+    for(let n=0;n<100;n++) {
+      await evalPage('turnSequence(replay.run,'+n+'); true;');
+      await wait(22);
+      if([0,10,18,24,30,37,43,49,50,51,55,62,70,86,99].includes(n)) await capture('turn-'+n);
+    }
+    assert.deepEqual(errors,[]);
+  } else if (creator && process.env.YANJIN_CAPTURE) {
     const { measure } = await import('./battle-capture.mjs');
     await measure({ evalPage, screenshots, send, mode:process.env.YANJIN_CAPTURE });
     assert.deepEqual(errors, []);
@@ -140,7 +186,7 @@ try {
   async function verifyCampaign() {
     const trace = [];
     for (let stage = 1; stage <= 21; stage++) {
-      if (creator && stage <= 5) await capture('map-' + stage);
+      if (stage <= 5) await capture('map-' + stage);
       const pauseAt = stage === 10 ? 'e.kind === "captain" && !!e.secondWarning'
         : stage === 15 ? 'e.kind === "short" && !!e.warning'
           : stage === 20 ? 'e.kind === "lord" && e.opened && !!e.secondWarning' : '';

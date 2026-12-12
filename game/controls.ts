@@ -19,6 +19,7 @@ function inside(p: ScreenPoint, b: Box) {
 interface Contact {
   id: number;
   first: ScreenPoint;
+  swipeEnd: ScreenPoint;
   at: number;
   choice: Button | null;
   type: 'undecided' | 'swipe' | 'held';
@@ -77,13 +78,16 @@ export class CourtyardRun {
     const choice = this.button(p);
     if (this.battle.phase !== 'battle' && !choice) return;
     if (!choice && (p.y < 120 || p.y >= 527)) return;
-    this.contact = { id, first: p, at: this.battle.ms, type: 'undecided', choice };
+    this.contact = { id, first: p, swipeEnd: p, at: this.battle.ms, type: 'undecided', choice };
   }
 
   drag(id: number, p: ScreenPoint) {
     const contact = this.contact;
-    if (!contact || contact.id !== id || contact.choice || contact.type !== 'undecided') return;
-    if (Math.hypot(p.x - contact.first.x, p.y - contact.first.y) >= 24) contact.type = 'swipe';
+    if (!contact || contact.id !== id || contact.choice || contact.type === 'held') return;
+    if (Math.hypot(p.x - contact.first.x, p.y - contact.first.y) >= 24) {
+      contact.type = 'swipe';
+      contact.swipeEnd = p;
+    }
   }
 
   release(id: number, p: ScreenPoint) {
@@ -101,7 +105,9 @@ export class CourtyardRun {
       this.battle.releaseCharge();
     } else if (contact.type === 'swipe') {
       this.lastTap = null;
-      const direction = this.camera.groundDirection(p.x - contact.first.x, p.y - contact.first.y);
+      const direction = this.camera.groundDirection(
+        contact.swipeEnd.x - contact.first.x, contact.swipeEnd.y - contact.first.y,
+      );
       if (!this.battle.crescent(direction) && this.battle.remaining('crescent')) this.tell('弦月回气中');
     } else {
       this.tap(p);

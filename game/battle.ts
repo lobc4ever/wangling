@@ -127,7 +127,8 @@ export class CourtyardBattle {
   private autoStep = 0;
   private autoHits = 0;
   private readyAt = { crescent: 0, roll: 0, charge: 0 };
-  private delayed: { at: number; play: () => void }[] = [];
+  private delayed: { at: number; cast: Cast; segment: Segment; repeat?: number }[] = [];
+  fallenTo = '';
   private openingShield: number;
   private ironShield = 0;
   private ironUntil = 0;
@@ -155,6 +156,67 @@ export class CourtyardBattle {
   }
 
   get pending() { return this.arrivals.length - this.cursor; }
+
+  // Store simulation data only. Stage rules and event handlers come from the current build.
+  snapshot() {
+    return {
+      number: this.stage.number, arrivals: this.arrivals, cursor: this.cursor, phase: this.phase,
+      ms: this.ms, stepped: this.stepped, health: this.health, rage: this.rage, player: this.player,
+      heading: this.heading, facing: this.facing, walking: this.walking, startedMoving: this.startedMoving,
+      running: this.running, lessonDone: this.lessonDone, effects: this.effects, enemies: this.enemies,
+      score: this.score.snapshot(), kills: this.kills, result: this.result, fallenTo: this.fallenTo,
+      invulnerableUntil: this.invulnerableUntil, lockedUntil: this.lockedUntil, rolling: this.rolling,
+      nextAuto: this.nextAuto, lastAuto: this.lastAuto, autoStep: this.autoStep, autoHits: this.autoHits,
+      readyAt: this.readyAt, delayed: this.delayed, openingShield: this.openingShield, ironShield: this.ironShield,
+      ironUntil: this.ironUntil, ambushUntil: this.ambushUntil, lastSpearTell: this.lastSpearTell,
+      lastSpearImpact: this.lastSpearImpact, firstSpearSeen: this.firstSpearSeen,
+      twinTurn: this.twinTurn, twinReadyAt: this.twinReadyAt,
+    };
+  }
+
+  restore(data: ReturnType<CourtyardBattle['snapshot']>) {
+    const { number, arrivals, score, ...state } = data;
+    if (this.stage.number !== number || JSON.stringify(arrivals) !== JSON.stringify(this.arrivals) ||
+        !Number.isInteger(data.cursor) || data.cursor < 0 || data.cursor > arrivals.length ||
+        data.enemies.length + data.kills !== data.cursor || data.enemies.length > LIVE_LIMIT ||
+        !['battle', 'countdown', 'paused', 'won', 'lost'].includes(state.phase)) throw Error('战斗存档不匹配');
+    this.score.restore(score);
+    Object.assign(this, state);
+    this.pause();
+  }
+
+  revive() {
+    if (this.phase !== 'lost' || this.health !== 0) return false;
+    this.health = 50;
+    this.result = null;
+    this.fallenTo = '';
+    this.stepped = 0;
+    this.score.hit();
+    this.invulnerableUntil = this.ms + 2000;
+    this.running = this.walking = false;
+    this.rolling = null;
+    for (const enemy of this.enemies) {
+      // In this engine arrows are pending line impacts. Preserve attacks outside the player's path.
+      const incoming = (w: Warning) => (w.move === 'shot' || w.move === 'volley') && this.threatens(w, this.player);
+      if (enemy.secondWarning && incoming(enemy.secondWarning)) enemy.secondWarning = undefined;
+      if (enemy.warning && incoming(enemy.warning)) {
+        enemy.warning = enemy.secondWarning ?? null;
+        enemy.secondWarning = undefined;
+        if (!enemy.warning) enemy.recovery = this.ms + ENEMIES[enemy.kind].recovery;
+      }
+      const away = delta(enemy.pos, this.player);
+      if (enemy.kind !== 'soldier' || length(away) >= 2.5) continue;
+      const direction = length(away) ? unit(away) : { x: 1, z: 0 };
+      for (const vector of [direction, perpendicular(direction), perpendicular(perpendicular(direction))]) {
+        const dest = add(this.player, vector, 2.5);
+        if (this.clearPath(this.player, dest)) { enemy.pos = dest; break; }
+      }
+      enemy.warning = null;
+      enemy.recovery = this.ms + 650;
+    }
+    this.phase = 'paused';
+    return true;
+  }
   get nextArrival() { return this.arrivals[this.cursor]; }
   get nextLocation() { return this.nextArrival && this.spawnPosition(this.nextArrival); }
   get cooldowns() { return COOLDOWN; }
@@ -243,11 +305,8 @@ export class CourtyardBattle {
     if (damage) {
       const segment = { kind: 'shadow', pos: { ...this.player }, radius: 2, damage } as const;
       const cast = this.cast('roll');
-      this.later(400, () => this.strike(cast, segment));
-      if (this.ambushUntil > this.ms) {
-        this.ambushUntil = 0;
-        this.later(600, () => this.strike(cast, segment));
-      }
+      this.later(400, cast, segment, this.ambushUntil > this.ms ? 200 : undefined);
+      this.ambushUntil = 0;
     }
     return true;
   }
@@ -261,16 +320,7 @@ export class CourtyardBattle {
       direction: { ...direction }, degrees: 140, damage: 42 } as const;
     this.strike(cast, segment);
     const bonus = cardValue(this.ranks, 'return');
-    if (bonus) this.later(250, () => {
-      const damage = 42 * bonus / 100;
-      const targets = this.strike(cast, { ...segment, kind: 'return', damage });
-      const cracked = targets.find(e => (e.crackedUntil ?? 0) > this.ms);
-      if (cracked && linked(this.ranks, PAIRS[0])) {
-        const heading = unit(delta(cracked.pos, segment.pos));
-        this.strike(cast, { kind: 'blade', pos: add(cracked.pos, heading, 0.01), direction: heading,
-          damage, radius: 0.65, reach: 5 }, cracked);
-      }
-    });
+    if (bonus) this.later(250, cast, { ...segment, kind: 'return', damage: 42 * bonus / 100 });
     this.tryWin();
     return true;
   }
@@ -326,7 +376,8 @@ export class CourtyardBattle {
     const approach = unit(delta(enemy.pos, this.player));
     this.player = this.slide(this.player, add(enemy.pos, approach, -0.55));
     this.facing = approach;
-    this.lockedUntil = this.invulnerableUntil = this.ms + 350;
+    this.lockedUntil = this.ms + 350;
+    this.invulnerableUntil = Math.max(this.invulnerableUntil, this.lockedUntil);
     this.effect('execute', enemy.pos, 1.45, approach);
     this.damage(enemy, enemy.hp, this.cast('execute'));
     const draw = cardValue(this.ranks, 'lantern');
@@ -347,13 +398,14 @@ export class CourtyardBattle {
   shock() {
     if (!this.canAct() || this.chargeAt !== null || this.rage < 100) return false;
     this.rage = 0;
-    this.lockedUntil = this.invulnerableUntil = this.ms + 600;
+    this.lockedUntil = this.ms + 600;
+    this.invulnerableUntil = Math.max(this.invulnerableUntil, this.lockedUntil);
     const cast = this.cast('shock');
     const pos = { ...this.player };
     const bonus = cardValue(this.ranks, 'echo');
     const radius = this.armorShield > 0 && linked(this.ranks, PAIRS[3]) ? 7 : 5;
     this.strike(cast, { kind: 'shock', pos, damage: 105, radius: 5 });
-    if (bonus) this.later(600, () => this.strike(cast, { kind: 'echo', pos, radius, damage: 105 * bonus / 100 }));
+    if (bonus) this.later(600, cast, { kind: 'echo', pos, radius, damage: 105 * bonus / 100 });
     this.tryWin();
     return true;
   }
@@ -363,9 +415,22 @@ export class CourtyardBattle {
     return { kind, kills: 0, drummed: false };
   }
 
-  private later(delay: number, play: () => void) {
-    this.delayed.push({ at: this.ms + delay, play });
+  private later(delay: number, cast: Cast, segment: Segment, repeat?: number) {
+    this.delayed.push({ at: this.ms + delay, cast, segment, repeat });
     this.delayed.sort((a, b) => a.at - b.at);
+  }
+
+  private resolveDelayed() {
+    const { cast, segment, repeat } = this.delayed.shift()!;
+    const targets = this.strike(cast, segment);
+    if (repeat) this.later(repeat, cast, segment);
+    if (segment.kind !== 'return' || !linked(this.ranks, PAIRS[0])) return;
+    const cracked = targets.find(e => (e.crackedUntil ?? 0) > this.ms);
+    if (cracked) {
+      const heading = unit(delta(cracked.pos, segment.pos));
+      this.strike(cast, { kind: 'blade', pos: add(cracked.pos, heading, 0.01), direction: heading,
+        damage: segment.damage, radius: 0.65, reach: 5 }, cracked);
+    }
   }
 
   private canAct() {
@@ -377,7 +442,7 @@ export class CourtyardBattle {
     this.effects = this.effects.filter(e => this.ms - e.at < 650);
     this.spawn();
     this.movePlayer();
-    while (this.delayed[0]?.at <= this.ms) this.delayed.shift()!.play();
+    while (this.delayed[0]?.at <= this.ms) this.resolveDelayed();
     this.auto();
     this.tryWin();
     if (this.phase === 'battle') this.moveEnemies();
@@ -688,7 +753,10 @@ export class CourtyardBattle {
         this.cancelCharge();
         this.score.hit();
         this.effect('hit', this.player, 0.8, this.facing, wound);
-        if (this.health === 0) this.settle('lost');
+        if (this.health === 0) {
+          this.fallenTo = ENEMIES[enemy.kind].name;
+          this.settle('lost');
+        }
       }
     }
     if ((enemy.kind === 'spear' || warning.move === 'push') && warning.direction && warning.reach !== undefined) {
@@ -736,15 +804,19 @@ export class CourtyardBattle {
     }
   }
 
-  private settle(outcome: 'won' | 'lost') {
-    this.phase = outcome;
-    this.cancelCharge();
-    this.delayed = [];
-    this.result = Object.freeze({
+  readResult(outcome: 'won' | 'lost'): BattleResult {
+    return Object.freeze({
       outcome, stage: this.stage.number, cleared: this.stage.number - (outcome === 'won' ? 0 : 1), ms: this.ms, kills: this.kills,
       bestChain: this.score.bestChain, health: this.health, rage: this.rage,
       parts: Object.freeze({ ...this.score.parts }), total: this.score.total,
     });
+  }
+
+  private settle(outcome: 'won' | 'lost') {
+    this.phase = outcome;
+    this.cancelCharge();
+    if (outcome === 'won') this.delayed = [];
+    this.result = this.readResult(outcome);
     this.onResult?.(this.result);
   }
 

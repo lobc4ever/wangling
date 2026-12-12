@@ -20,8 +20,8 @@ const server = await createServer({
     transform(source, id) {
       if (!id.endsWith('/preview/src/main.ts')) return;
       return `import { playStep, watchLord } from '../../test/campaign-replay.ts';
-${source.replace('run.update(now - previous);', 'if (!window.replay) run.update(now - previous);')}
-window.replay = { run, playStep, watchLord };`;
+${source.replace('journey.update(now - previous);', 'if (!window.replay) journey.update(now - previous);')}
+window.replay = { get run() { return journey.run; }, playStep, watchLord };`;
     },
   }],
 });
@@ -96,7 +96,7 @@ try {
   await send('Page.navigate', { url: new URL('?seed=199', url).href });
   const assets = await until(() => evalPage('document.querySelector("#controls")?.dataset.assets'));
   assert.equal(assets, stageAssets);
-  await tap(180, 481);
+  await tap(180, 388);
   const trace = [];
   for (let stage = 1; stage <= 21; stage++) {
     const pauseAt = stage === 10 ? 'e.kind === "captain" && !!e.secondWarning'
@@ -126,7 +126,7 @@ try {
     trace.push(result);
     if (stage === 20 || stage === 21) await capture('stage-' + stage + '-draft');
     await tap(145, 190);
-    await tap(182, 560);
+    await tap(96, 534);
     const next = await evalPage(`(() => {
       const { run } = window.replay, b = run.battle;
       return { stage: b.stage.number, phase: b.phase, ms: b.ms, health: b.health, rage: b.rage, total: run.total };

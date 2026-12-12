@@ -1,11 +1,15 @@
 import {
   _decorator, Camera, Canvas, Color, Component, EventKeyboard, EventTouch, Game, game,
   Graphics, input, Input, instantiate, KeyCode, Label, Layers, Node, Rect, screen, sys, UITransform, Vec3, view,
+  Texture2D, Sprite, SpriteFrame,
 } from 'cc';
-import { CourtyardRun } from '../game/controls.ts';
+import { Book } from '../game/book.ts';
+import { Journey } from '../game/journey.ts';
+import { environment, localHost, wechatHost } from '../game/platform.ts';
+import { BOARD } from '../game/standings.ts';
+import type { CourtyardRun } from '../game/controls.ts';
 import { ELEVATION, HEIGHT, METRE, portrait, WIDTH } from '../game/field.ts';
 import type { Point } from '../game/field.ts';
-import { paintBattle } from '../game/overlay.ts';
 import type { Painting } from '../game/overlay.ts';
 import { atlasMotion, enemyPose, heroPose } from '../game/pose.ts';
 import type { Pose } from '../game/pose.ts';
@@ -102,10 +106,20 @@ function pose(node: Node, pos: Point, facing: Point, motion: Pose) {
 
 @ccclass('CourtyardEntry')
 export class CourtyardEntry extends Component {
-  readonly run = new CourtyardRun(result => this.node.emit('courtyard-result', result), undefined, {
+  private api = environment();
+  private host = this.api ? wechatHost(this.api) : localHost(() => sys.localStorage);
+  readonly journey = new Journey(this.host, {
+    onResult: result => this.node.emit('courtyard-result', result),
     onDraft: offer => this.node.emit('volume-draft', offer),
     onFinish: result => this.node.emit('volume-result', result),
   });
+  private book = new Book(this.journey);
+  get run() { return this.journey.run; }
+  private board?: Sprite;
+  private texture?: Texture2D;
+  private boardFrame?: SpriteFrame;
+  private refresh = 0;
+  private network = (event: { isConnected: boolean }) => { if (event.isConnected) this.journey.online(); };
   private hero!: Node;
   private templates!: Record<ClassicEnemy, Node>;
   private ground: Node[] = [];
@@ -183,6 +197,9 @@ export class CourtyardEntry extends Component {
     input.on(Input.EventType.TOUCH_CANCEL, this.touchCancel, this);
     input.on(Input.EventType.KEY_DOWN, this.keyDown, this);
     game.on(Game.EVENT_HIDE, this.hide, this);
+    game.on(Game.EVENT_SHOW, this.show, this);
+    this.api?.onNetworkStatusChange?.(this.network);
+    this.show();
   }
 
   onDisable() {
@@ -192,12 +209,17 @@ export class CourtyardEntry extends Component {
     input.off(Input.EventType.TOUCH_CANCEL, this.touchCancel, this);
     input.off(Input.EventType.KEY_DOWN, this.keyDown, this);
     game.off(Game.EVENT_HIDE, this.hide, this);
+    game.off(Game.EVENT_SHOW, this.show, this);
+    this.api?.offNetworkStatusChange?.(this.network);
     this.hide();
   }
 
   onDestroy() {
     for (const unit of this.units.values()) unit.ink?.dispose();
     for (const units of this.pool.values()) for (const unit of units) unit.ink?.dispose();
+    this.journey.dispose();
+    this.boardFrame?.destroy();
+    this.texture?.destroy();
     for (const node of [this.hudNode, this.actors, this.displayNode, this.barsNode]) {
       if (node?.isValid) node.destroy();
     }
@@ -205,11 +227,47 @@ export class CourtyardEntry extends Component {
 
   update(dt: number) {
     this.resize();
-    this.run.update(dt * 1000);
+    this.journey.update(dt * 1000);
     this.render();
+    this.drawBoard(dt);
   }
 
-  private hide() { this.run.background(); }
+  private hide() { this.book.background(); }
+  private show() { this.journey.foreground(); }
+
+  private drawBoard(dt: number) {
+    const canvas = 'canvas' in this.host ? this.host.canvas as HTMLCanvasElement : undefined;
+    if (!canvas || !this.journey.shared) {
+      if (this.board) this.board.node.active = false;
+      this.refresh = 0;
+      return;
+    }
+    this.refresh -= dt;
+    if (this.refresh > 0) return;
+    this.refresh = 0.1;
+    try {
+      if (!this.board) {
+        const node = new Node('总榜');
+        node.layer = Layers.Enum.UI_2D;
+        this.hudNode.addChild(node);
+        const { x, y, w, h } = BOARD;
+        node.setPosition(x + w / 2 - WIDTH / 2, HEIGHT / 2 - y - h / 2);
+        this.texture = new Texture2D();
+        this.texture.reset({ width: canvas.width, height: canvas.height });
+        this.boardFrame = new SpriteFrame();
+        this.boardFrame.texture = this.texture;
+        this.board = node.addComponent(Sprite);
+        this.board.sizeMode = Sprite.SizeMode.CUSTOM;
+        this.board.spriteFrame = this.boardFrame;
+        node.getComponent(UITransform)!.setContentSize(w, h);
+      }
+      this.board.node.active = true;
+      this.texture!.uploadData(canvas);
+    } catch {
+      this.journey.shared = false;
+      this.journey.access = 'offline';
+    }
+  }
 
   private resize() {
     const { width, height } = screen.windowSize;
@@ -240,24 +298,30 @@ export class CourtyardEntry extends Component {
     return { x: (location.x - left) / scale, y: (this.previousHeight - location.y - top) / scale };
   }
 
-  private touchStart(event: EventTouch) { this.run.press(event.getID() ?? 0, this.coordinates(event)); }
-  private touchMove(event: EventTouch) { this.run.drag(event.getID() ?? 0, this.coordinates(event)); }
-  private touchEnd(event: EventTouch) { this.run.release(event.getID() ?? 0, this.coordinates(event)); }
-  private touchCancel(event: EventTouch) { this.run.cancel(event.getID() ?? 0); }
+  private touchStart(event: EventTouch) { this.book.press(event.getID() ?? 0, this.coordinates(event)); }
+  private touchMove(event: EventTouch) { this.book.drag(event.getID() ?? 0, this.coordinates(event)); }
+  private touchEnd(event: EventTouch) { this.book.release(event.getID() ?? 0, this.coordinates(event)); }
+  private touchCancel(event: EventTouch) { this.book.cancel(event.getID() ?? 0); }
 
   private keyDown(event: EventKeyboard) {
     switch (event.keyCode) {
-      case KeyCode.ENTER: this.run.activate('primary'); break;
-      case KeyCode.DIGIT_1: this.run.activate('pick1'); break;
-      case KeyCode.DIGIT_2: this.run.activate('pick2'); break;
-      case KeyCode.DIGIT_3: this.run.activate('pick3'); break;
-      case KeyCode.KEY_R: this.run.activate('turn'); break;
-      case KeyCode.KEY_E: this.run.activate('execute'); break;
-      case KeyCode.KEY_Q: this.run.activate('shock'); break;
+      case KeyCode.ENTER: this.book.key('primary'); break;
+      case KeyCode.DIGIT_1: this.book.key('pick1'); break;
+      case KeyCode.DIGIT_2: this.book.key('pick2'); break;
+      case KeyCode.DIGIT_3: this.book.key('pick3'); break;
+      case KeyCode.KEY_R: this.book.key('turn'); break;
+      case KeyCode.KEY_E: this.book.key('execute'); break;
+      case KeyCode.KEY_Q: this.book.key('shock'); break;
+      case KeyCode.KEY_V: this.book.key('video'); break;
+      case KeyCode.KEY_H: this.book.key('hall'); break;
+      case KeyCode.KEY_B: this.book.key('rank'); break;
+      case KeyCode.KEY_F: this.book.key('settle'); break;
+      case KeyCode.KEY_S: this.book.key('share'); break;
+      case KeyCode.KEY_O: this.book.key('settings'); break;
+      case KeyCode.KEY_N: this.book.key('new'); break;
       case KeyCode.KEY_P:
       case KeyCode.ESCAPE:
-        if (this.run.battle.phase === 'paused') this.run.activate('primary');
-        else this.hide();
+        this.book.key('back');
         break;
     }
   }
@@ -300,7 +364,7 @@ export class CourtyardEntry extends Component {
     }
 
     this.paint.begin();
-    paintBattle(this.paint, this.run);
+    this.book.paint(this.paint);
     this.paint.end();
   }
 

@@ -124,7 +124,7 @@ async function assemble(archive, output) {
     manifest.uuid = 'fa8a93f8-6836-4d61-888e-0b22304df23a';
     await json(packageFile, manifest);
     await json(join(project, 'courtyard-build.json'), {
-      ...build, name: 'courtyard', outputName: 'courtyard',
+      ...build, name: 'courtyard', outputName: 'courtyard', debug: false,
       scenes: [{ url: 'db://assets/' + GAME_SCENE + '.scene', uuid: SCENE_UUID }],
       startScene: SCENE_UUID,
     });

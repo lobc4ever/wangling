@@ -1,7 +1,7 @@
 import { markHeight, warningsFor } from './battle.ts';
 import type { Effect, Enemy, Warning } from './battle.ts';
 import { CARDS, linked, ORDERS, PAIRS } from './cards.ts';
-import { draftBoxes, draftConfirm, executeBox, modalButton, pauseBox, shockBox, turnBox } from './controls.ts';
+import { draftBoxes, draftConfirm, modalButton, shockBox } from './controls.ts';
 import type { Box, CourtyardRun } from './controls.ts';
 import { add, clamp, HEIGHT, WIDTH } from './field.ts';
 import type { Point, ScreenPoint } from './field.ts';
@@ -164,7 +164,7 @@ function field(p: Painting, run: CourtyardRun) {
     }
   }
 
-  for (const e of battle.effects) effect(p, run, e);
+  for (const e of battle.effects) if (!run.reducedEffects || e.kind === 'hit' || e.kind === 'dodge') effect(p, run, e);
   for (const enemy of battle.enemies) {
     for (const tell of warningsFor(enemy)) warning(p, run, enemy, tell);
     if (isTwin(enemy.kind) && enemy.warning) {
@@ -260,9 +260,9 @@ function hud(p: Painting, run: CourtyardRun) {
 
   const opportunities = b.enemies.filter(e => b.executable(e));
   const until = Math.max(0, ...opportunities.map(e => e.markUntil - b.ms));
-  button(p, executeBox, '斩杀', until ? '斩印 ' + seconds(until) + ' 秒' : '等待斩印', until > 0);
+  button(p, run.actionBoxes.execute, '斩杀', until ? '斩印 ' + seconds(until) + ' 秒' : '等待斩印', until > 0);
   button(p, shockBox, '震域', b.rage >= 100 ? '怒满 · 可放' : '怒气 ' + b.rage + ' / 100', b.rage >= 100);
-  button(p, pauseBox, '暂歇');
+  button(p, run.actionBoxes.pause, '暂歇');
   const recoveringBoss = b.stage.number === 5 && b.enemies.some(e => e.kind === 'general' && e.recovering);
   const hint = run.notice || (!b.lessonDone && (recoveringBoss ? '按住再松，趁收招打满蓄斩'
     : b.stage.number !== 1 && b.ms < 6200 ? b.stage.hint : ''));
@@ -273,7 +273,7 @@ function hud(p: Painting, run: CourtyardRun) {
   }
 }
 
-function draft(p: Painting, run: CourtyardRun) {
+export function draft(p: Painting, run: CourtyardRun, controls = true) {
   const options = run.offer!;
   const b = run.battle;
   p.rect({ x: 0, y: 0, w: WIDTH, h: HEIGHT }, '#17201fe8');
@@ -320,7 +320,7 @@ function draft(p: Painting, run: CourtyardRun) {
     }
   }
   if (known.length) p.text(known.join(' · '), 27, 493, 12, WHITE);
-  button(p, draftConfirm, '免费选这项', run.selected >= 0 ? '' : '先轻点一张牌', run.selected >= 0);
+  if (controls) button(p, draftConfirm, '免费选这项', run.selected >= 0 ? '' : '先轻点一张牌', run.selected >= 0);
 }
 
 function modal(p: Painting, run: CourtyardRun) {

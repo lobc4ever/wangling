@@ -1,0 +1,9 @@
+/build/
+/library/
+/local/
+/node_modules/
+/profiles/
+/temp/
+/evidence/
+/settings/
+*.log

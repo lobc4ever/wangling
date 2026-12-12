@@ -1,0 +1,14 @@
+{
+  "platform": "web-mobile",
+  "debug": true,
+  "md5Cache": false,
+  "scenes": [
+    {
+      "url": "db://assets/EnemyAtlas.scene",
+      "uuid": "95b12f29-c342-4ef2-a50f-d7608af079e1"
+    }
+  ],
+  "startScene": "95b12f29-c342-4ef2-a50f-d7608af079e1",
+  "name": "web-mobile",
+  "outputName": "web-mobile"
+}

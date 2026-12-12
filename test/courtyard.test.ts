@@ -203,6 +203,24 @@ test('gestures lock on hold or swipe, double tap rolls, and camera geometry roun
   assert.ok(run.battle.remaining('crescent') < 2300);
 });
 
+test('a committed crescent swipe keeps its direction when released near its start', () => {
+  const run = new CourtyardRun();
+  run.activate('primary');
+  const [ahead, beside] = run.battle.enemies;
+  ahead.pos = add(run.battle.player, { x: 0, z: -2 });
+  beside.pos = add(run.battle.player, { x: 2, z: 0 });
+
+  const start = { x: 180, y: 375 };
+  run.press(1, start);
+  run.drag(1, { x: 180, y: 315 });
+  run.drag(1, start);
+  run.release(1, start);
+
+  assert.equal(run.battle.remaining('crescent'), 2300);
+  assert.equal(run.battle.kills, 1);
+  assert.ok(run.battle.enemies.includes(beside));
+});
+
 test('shock uses all rage without self-refill and replenishes no cooldown on a failed hold', () => {
   const b = new CourtyardBattle();
   b.start();

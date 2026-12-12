@@ -18,6 +18,11 @@ await build({
 if (pack) {
   const settings = { all: process.env.YANJIN_ALL, revive: process.env.YANJIN_REVIVE, board: true };
   const prefix = 'GameGlobal.yanjin = ' + JSON.stringify(settings) + ';\n';
+  if (process.env.YANJIN_APPID) {
+    const project = JSON.parse(await readFile(file('project.config.json'), 'utf8'));
+    project.appid = process.env.YANJIN_APPID;
+    await writeFile(file('project.config.json'), JSON.stringify(project, null, 2));
+  }
   config.openDataContext = domain;
   await writeFile(file('game.json'), JSON.stringify(config, null, 2));
   await writeFile(file('game.js'), prefix + main.replace(/^GameGlobal\.yanjin = .*;\r?\n/, ''));

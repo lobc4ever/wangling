@@ -121,13 +121,26 @@ async function assemble(archive, output) {
     const packageFile = join(project, 'package.json');
     const manifest = JSON.parse(await readFile(packageFile, 'utf8'));
     manifest.name = 'Yanjin-Courtyard';
+    manifest.version = JSON.parse(await readFile(join(workspace, 'package.json'), 'utf8')).version;
     manifest.uuid = 'fa8a93f8-6836-4d61-888e-0b22304df23a';
     await json(packageFile, manifest);
-    await json(join(project, 'courtyard-build.json'), {
+    const config = {
       ...build, name: 'courtyard', outputName: 'courtyard', debug: false,
       scenes: [{ url: 'db://assets/' + GAME_SCENE + '.scene', uuid: SCENE_UUID }],
       startScene: SCENE_UUID,
+    };
+    await json(join(project, 'courtyard-build.json'), config);
+    await json(join(project, 'wechat-build.json'), {
+      ...config, platform: 'wechatgame', name: 'Yanjin', outputName: 'wechatgame',
+      packages: { wechatgame: { orientation: 'portrait', appid: 'touristappid' } },
     });
+    // The model-review gallery is not part of the campaign scene.
+    if (process.argv.includes('--candidate')) {
+      await rename(join(assets, 'resources'), join(project, 'review-images'));
+      await rename(join(assets, 'resources.meta'), join(project, 'review-images.meta'));
+      const log = '\n\n## MUT-201 · 微信测试版\n沿用原 GLB 三维模型、贴图和脚底原点。仅在导出副本中无损压缩网格。审阅图移至 review-images，战役从 01_CourtyardBattle.scene 启动。\n';
+      await writeFile(join(project, 'MODLOG.md'), log, { flag: 'a' });
+    }
 
     await destinationMustBeNew(target);
     await rename(project, target);
@@ -144,7 +157,8 @@ async function assemble(archive, output) {
   }
 }
 
-await assemble(process.argv[2] && resolve(process.argv[2]), process.argv[3]).catch(error => {
+const [archive, output] = process.argv.slice(2).filter(arg => arg !== '--candidate');
+await assemble(archive && resolve(archive), output).catch(error => {
   console.error(error.message);
   process.exitCode = 1;
 });

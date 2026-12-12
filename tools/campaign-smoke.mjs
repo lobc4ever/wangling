@@ -4,14 +4,16 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { createServer } from 'vite';
+import { build, createServer, preview } from 'vite';
 
-const [chrome, output = 'evidence', stageAssets = 'v2.2.0'] = process.argv.slice(2);
+const [chrome, output = 'evidence', stageAssets = 'v2.2.0', creator] = process.argv.slice(2);
 if (!chrome) throw new Error('用法: node tools/campaign-smoke.mjs <Chrome 路径> [截图目录] [v2.2.0|placeholder]');
 const screenshots = resolve(output);
 await mkdir(screenshots, { recursive: true });
 const profile = await mkdtemp(join(screenshots, '.browser-'));
-const server = await createServer({
+const server = creator ? await preview({
+  configFile: false, build: { outDir: resolve(creator) }, preview: { host: '127.0.0.1', port: 0 },
+}) : await createServer({
   configFile: resolve('preview/vite.config.ts'),
   server: { port: 0 },
   plugins: [{
@@ -25,9 +27,10 @@ window.replay = { get run() { return journey.run; }, playStep, watchLord };`;
     },
   }],
 });
-await server.listen();
+if (!creator) await server.listen();
+const graphics = process.env.YANJIN_GPU ? ['--enable-gpu'] : ['--enable-unsafe-swiftshader','--use-angle=swiftshader'];
 const browser = spawn(chrome, ['--headless=new', '--no-first-run', '--remote-debugging-port=0',
-  '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--disable-background-timer-throttling',
+  ...graphics, '--disable-background-timer-throttling',
   '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--mute-audio',
   '--user-data-dir=' + profile, 'about:blank'], { windowsHide: true, stdio: 'ignore' });
 const exited = once(browser, 'exit');
@@ -53,8 +56,13 @@ try {
   await once(socket, 'open');
   const pending = new Map();
   let id = 0;
+  const errors = [];
   socket.addEventListener('message', ({ data }) => {
     const reply = JSON.parse(data);
+    if (reply.method === 'Runtime.exceptionThrown' || reply.method === 'Runtime.consoleAPICalled' && reply.params.type === 'error') {
+      errors.push(reply.params.exceptionDetails?.exception?.description ?? reply.params.args?.map(a => a.value ?? a.description));
+      if (errors.length <= 4) console.error(errors.at(-1));
+    }
     if (!reply.id) return;
     const { resolve, reject, timer } = pending.get(reply.id) ?? {};
     if (!resolve) return;
@@ -75,7 +83,7 @@ try {
     });
   }
   async function evalPage(expression) {
-    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, returnByValue: true });
+    const { result, exceptionDetails } = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   }
@@ -92,11 +100,36 @@ try {
 
   await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 1, mobile: true });
   await send('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await send('Runtime.enable');
   const url = server.resolvedUrls.local[0];
   await send('Page.navigate', { url: new URL('?seed=199', url).href });
-  const assets = await until(() => evalPage('document.querySelector("#controls")?.dataset.assets'));
+  if (creator) {
+    // Test harness stays outside both release packages.
+    const bundle = await build({ configFile: false, logLevel: 'error', build: { write: false, lib: {
+      entry: 'test/campaign-replay.ts', formats: ['iife'], name: 'replayInputs',
+    } } });
+    await until(() => evalPage(`(async () => {
+      if (!window.System) return false;
+      const { director } = await System.import('cc');
+      const entry = director.getScene()?.getChildByName('Main Camera')?.getComponent('CourtyardEntry');
+      if (!entry?.journey) return false;
+      window.entry = entry;
+      return true;
+    })()`));
+    await evalPage(bundle[0].output[0].code + `
+      entry.journey.fixedSeed = 199;
+      entry.journey.update = () => {};
+      window.replay = { get run() { return entry.run; }, ...replayInputs };
+      true;`);
+    await capture('hall');
+  }
+  const assets = creator ? 'v2.2.0' : await until(() => evalPage('document.querySelector("#controls")?.dataset.assets'));
   assert.equal(assets, stageAssets);
   await tap(180, 388);
+  if (creator) {
+    await until(() => evalPage("entry.run.battle.phase === 'battle'"));
+    await capture('opening');
+  }
   const trace = [];
   for (let stage = 1; stage <= 21; stage++) {
     const pauseAt = stage === 10 ? 'e.kind === "captain" && !!e.secondWarning'
@@ -127,6 +160,7 @@ try {
     if (stage === 20 || stage === 21) await capture('stage-' + stage + '-draft');
     await tap(145, 190);
     await tap(96, 534);
+    if (creator) await until(() => evalPage('entry.run.battle.stage.number === ' + (stage + 1)));
     const next = await evalPage(`(() => {
       const { run } = window.replay, b = run.battle;
       return { stage: b.stage.number, phase: b.phase, ms: b.ms, health: b.health, rage: b.rage, total: run.total };
@@ -139,6 +173,75 @@ try {
     }
   }
   const browserInfo = await send('Browser.getVersion');
+  if (creator) {
+    await tap(300,590);
+    await until(() => evalPage("entry.run.battle.phase === 'paused'"));
+    await tap(180,514);
+    await until(() => evalPage('!!entry.run.summary'));
+    await capture('result');
+    await tap(250,488);
+    await until(() => evalPage("entry.journey.screen === 'share'"));
+    await capture('share');
+    await tap(180,556);
+    await tap(99,488);
+    await until(() => evalPage("entry.journey.screen === 'rank'"));
+    await capture('rank');
+    await tap(180,556);
+    await tap(180,433);
+    await until(() => evalPage("entry.run.battle.stage.number === 1 && entry.run.battle.phase === 'battle'"));
+    await tap(180,220);
+    assert.ok(await evalPage('entry.run.battle.startedMoving'));
+    await tap(37,39);
+    assert.equal(await evalPage('entry.run.camera.yaw'), Math.PI/4);
+    await capture('turned');
+    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await capture('tall');
+    await tap(321,720);
+    await until(() => evalPage("entry.run.battle.phase === 'paused'"));
+    await capture('tall-pause');
+    await tap(195,451);
+    await until(() => evalPage("entry.run.battle.phase === 'countdown'"));
+    await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 1, mobile: true });
+    // Isolate rendering cost. Hold enemies in recovery, no damage or scoring samples here.
+    const count = await evalPage(`(() => {
+      const run = entry.run;
+      run.restart();
+      for (let i=0;i<650;i++) {
+        run.battle.enemies.forEach(e => e.recovery = 90000);
+        run.update(100);
+      }
+      run.battle.startedMoving = true;
+      run.battle.enemies.forEach((e,i) => {
+        e.pos = run.camera.ground({ x: 45 + i%6*54, y: [194,272,334,454][Math.floor(i/6)] });
+      });
+      return [run.battle.enemies.length, run.battle.pending];
+    })()`);
+    assert.deepEqual(count, [24,42]);
+    await capture('cap');
+    const frames = await evalPage(`(async () => {
+      const { director, Director } = await System.import('cc');
+      return new Promise(resolve => {
+      const ticks = [];
+      function record() {
+        ticks.push(performance.now());
+        if (ticks.length === 61) {
+          director.off(Director.EVENT_AFTER_DRAW, record);
+          resolve(ticks.slice(1).map((v,i)=>Math.round((v-ticks[i])*10)/10));
+        }
+      }
+      director.on(Director.EVENT_AFTER_DRAW, record);
+      });
+    })()`);
+    const renderer = await evalPage(`(() => {
+      const gl = document.querySelector('#GameCanvas').getContext('webgl2');
+      const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+      return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'unknown';
+    })()`);
+    const fps = 60000 / frames.reduce((a,b)=>a+b);
+    console.log(renderer, '24 enemies, 60 frames:', fps.toFixed(1), 'fps');
+    await writeFile(join(screenshots,'frames.json'), JSON.stringify({ renderer, fps, frames }));
+  }
+  assert.deepEqual(errors, []);
   await writeFile(join(screenshots, 'campaign-trace.json'), JSON.stringify({ browser: browserInfo.product, assets, stages: trace }, null, 2));
   console.log(browserInfo.product, assets, '21 consecutive clears, touch drafting, ' +
     trace.reduce((sum, record) => sum + record.kills, 0) + ' kills');

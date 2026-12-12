@@ -145,7 +145,7 @@ export class CourtyardRun {
       else if (this.offer) this.events.onDraft?.(this.offer);
     }, {
       stage: this.stages[this.stageIndex] ?? endlessStage(this.stageIndex + 1 - CAMPAIGN.length),
-      health: this.records.at(-1)?.health, rage: this.records.at(-1)?.rage,
+      health: this.records[this.records.length - 1]?.health, rage: this.records[this.records.length - 1]?.rage,
       ranks: this.draft.ranks, orders: this.draft.nextOrders,
     });
   }

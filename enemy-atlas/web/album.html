@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>雁津关 · 敌将图鉴</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#172f30;--paper:#f4f2e9;--gold:#927340;--jade:#255952;--line:#213f3833;--brush:KaiTi,'STKaiti','Kaiti SC',serif}
+body{margin:0;color:var(--ink);background:var(--paper);font:15px/1.6 'Microsoft YaHei UI',sans-serif}
+body.gray{filter:grayscale(1)}
+button{cursor:pointer;background:none;border:0;color:inherit;font:inherit;white-space:nowrap;touch-action:manipulation;padding:6px 10px}
+button:hover,button:focus-visible{background:#43655414}
+button:focus-visible,input:focus-visible{outline:2px solid #99835c}
+header,main,footer,nav,.tools,.views,.stats,.row,.rail,.stagebar,.modes{display:flex;align-items:center}
+header,footer{padding:0 4vw;justify-content:space-between;position:relative;z-index:2}
+header{height:86px;border-bottom:1px solid var(--line)}
+.logo{font:700 31px var(--brush);letter-spacing:.06em;display:flex;align-items:center;gap:11px}
+.seal{font:16px/1.05 var(--brush);letter-spacing:0;padding:2px 4px;color:var(--paper);background:var(--jade);outline:1px solid var(--jade);outline-offset:2px;transform:rotate(-3deg)}
+.logo small{font:17px var(--brush);padding-left:16px;border-left:1px solid var(--line);letter-spacing:.17em}
+nav{gap:1.1vw}
+nav button{font:700 19px var(--brush);padding:10px;border-bottom:2px solid transparent}
+nav button[aria-pressed=true]{color:var(--jade);border-bottom:2px solid var(--jade)}
+nav button[aria-pressed=true]:before{content:'◆';font:12px sans-serif;margin-right:6px}
+.tools{gap:6px;font-size:14px}
+.tools button{border:1px solid var(--line);border-radius:3px}
+:is(.tools,.views,.modes) button[aria-pressed=true]{color:var(--paper);background:var(--ink)}
+main{position:relative;min-height:555px;height:calc(100svh - 161px);align-items:stretch}
+#land{position:absolute;inset:0;width:100%;height:100%;z-index:-1}
+#stage{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;justify-content:space-between;padding:26px 2.6vw 23px 4vw}
+.stagebar{justify-content:space-between}
+.views,.modes{border:1px solid #254f4640;border-radius:4px;overflow:hidden;background:#f4f2e98a}
+.views button,.modes button{font-size:14px;letter-spacing:.06em;padding:7px 17px;border-left:1px solid var(--line)}
+.views button:first-child,.modes button:first-child{border-left:0}
+#phase{display:flex;align-items:center;gap:10px;font:700 19px var(--brush)}
+#phase:before{content:"";background:var(--gold);width:8px;height:8px;transform:rotate(45deg)}
+#art{flex:1;position:relative;min-height:0}
+#scene{width:100%;height:100%;position:absolute;inset:0;touch-action:none;cursor:grab}
+#scene:active{cursor:grabbing}
+#captions{position:absolute;inset:0;pointer-events:none;font:16px var(--brush)}
+#captions span{position:absolute;transform:translateX(-50%);text-align:center;line-height:1.24;white-space:nowrap}
+#captions small{font:12px Georgia}
+#tip{font-size:13px;letter-spacing:.06em;color:#385551;background:#f4f2e9c9;padding:3px 10px;border-radius:3px}
+#camera{background:#f4f2e9dd;border:1px solid var(--line);display:flex;border-radius:4px;font:16px Georgia}
+#camera button{min-width:38px}
+#camera button+button{border-left:1px solid var(--line)}
+aside{flex:0 0 clamp(320px,29vw,455px);background:#f6f4ebb8;align-self:center;margin-right:4vw;padding:10px 0 10px 2.8vw;border-left:1px solid var(--line)}
+.eyebrow{font:16px var(--brush);letter-spacing:.18em;color:var(--gold)}
+h1{font:700 clamp(42px,4.4vw,74px)/1.17 var(--brush);margin:14px 0 8px;letter-spacing:.07em}
+#trait{font:20px var(--brush);letter-spacing:.08em;color:var(--jade)}
+.stats{gap:24px;margin:21px 0 14px;border-block:1px solid var(--line);padding:13px 0}
+.stats span{font-size:13px;display:block;color:#526662}
+.stats strong{font:23px/1.45 Georgia,var(--brush)}
+#hint{line-height:1.9;margin:0 0 20px;max-width:27em}
+h2{font:700 20px var(--brush);letter-spacing:.08em;margin:4px 0 11px}
+#beats{display:grid;grid-template-columns:repeat(2,1fr);gap:6px}
+#beats button{display:flex;text-align:left;align-items:center;gap:11px;border-left:2px solid var(--line);padding:3px 9px;font-size:14px}
+#beats button[aria-pressed=true]{color:var(--jade);background:#245e5014;border-left-color:var(--jade)}
+#beats em{color:var(--gold);font:16px Georgia;font-variant-numeric:tabular-nums}
+.modes{width:fit-content;margin:0 0 16px}
+[hidden]{display:none!important}
+footer{height:75px;border-top:1px solid var(--line);gap:18px}
+#play{background:var(--jade);color:white;height:40px;width:40px;border-radius:50%;font:16px Arial}
+#replay{font:24px Arial}
+#time{white-space:nowrap;font:16px Georgia;letter-spacing:.04em;font-variant-numeric:tabular-nums;width:116px}
+.rail{flex:1;position:relative;height:36px}
+input{margin:0;width:100%;cursor:pointer;accent-color:var(--jade);height:4px}
+#speed{font:18px Georgia;min-width:60px;border:1px solid var(--line)}
+#credit{letter-spacing:.18em;color:var(--gold);font:16px var(--brush)}
+.dark main{background:#142225}.dark #scene{filter:drop-shadow(0 0 1px #e6ebe5)}
+.dark #land{display:none}
+.dark aside{background:none;border-color:#ffffff40}
+.dark main,.dark aside :is(#trait,.stats span),.dark #beats button[aria-pressed=true]{color:#f6f2e7}
+.dark .eyebrow,.dark #beats em{color:#ceb27c}
+.dark .stats{border-color:#ffffff48}
+.dark :is(.views,.modes,#camera){color:var(--ink);background:var(--paper)}
+.dark main #beats button[aria-pressed=true]{background:#ffffff20}.dark #captions{color:#f4f2e9}
+@media(max-width:1080px){
+header,footer{padding-inline:2vw}.logo small,#credit{display:none}nav{gap:0}nav button{font-size:17px}
+aside{margin-right:2vw;padding-left:2vw;flex-basis:300px}
+#stage{padding-inline:2vw}.views button{padding:6px 11px}
+}
+@media(max-width:816px){
+header{height:98px;flex-wrap:wrap;padding:7px 4vw}
+.logo{font-size:23px}.logo small{display:inline;font-size:14px;padding-left:10px}
+.seal{font-size:12px}
+nav{order:3;width:100%;justify-content:space-between}nav button{padding:9px 3px;font-size:16px}nav button[aria-pressed=true]:before{display:none}
+.tools button{font-size:12px;padding:4px 8px}
+main{height:auto;min-height:0;display:contents}
+body{display:flex;flex-direction:column}
+#stage{flex:none;height:clamp(310px,52svh,520px);padding:11px 4vw;order:1}
+#land{height:clamp(310px,52svh,520px);top:98px}
+.views button{font-size:13px;padding:5px 9px}
+#phase{font-size:15px;gap:5px}
+#camera button{min-width:30px;padding:6px}
+#tip{font-size:11px;padding:3px 6px}
+#captions{font-size:12px}#captions small{font-size:10px}
+aside{flex:none;width:100%;order:3;margin:0;border:0;padding:18px 5vw 30px}
+#trait{font-size:17px}h1{font-size:36px;margin-block:8px}
+.stats{margin:12px 0;padding:6px 0}.stats strong{font-size:20px}
+#hint{font-size:14px;max-width:none}
+footer{order:2;height:56px;border-block:1px solid var(--line);gap:7px;padding-inline:4vw}
+#play{width:33px;height:33px;font-size:12px}
+#replay{font-size:21px;padding:6px 3px}
+#time{font-size:13px;width:92px}
+#speed{font-size:15px;min-width:48px;padding:6px}
+.dark :is(#stage,aside){background:#142225}
+}
+</style>
+<header>
+<div class="logo"><span class="seal">山<br>河</span>雁津关<small>敌将图鉴</small></div>
+<nav aria-label="敌将"></nav>
+<div class="tools"><button id="tone">暗底</button><button id="gray">灰阶</button></div>
+</header>
+<main>
+<canvas id="land"></canvas>
+<section id="stage">
+<div class="stagebar"><div class="views"><button>近景</button><button>预警</button><button>同尺</button></div><div id="phase"></div></div>
+<div id="art"><canvas id="scene"></canvas><div id="captions"></div></div>
+<div class="stagebar"><div id="tip">拖动转镜 · 滚轮缩放</div><div id="camera"><button title="拉远">−</button><button title="复位">复位</button><button title="拉近">＋</button><button title="旋转四十五度">↻ 45°</button></div></div>
+</section>
+<aside>
+<div class="eyebrow"></div><h1></h1><div id="trait"></div>
+<div class="stats"></div>
+<div class="modes"><button>半血前</button><button>半血后</button></div>
+<p id="hint"></p>
+<h2>动作时点</h2><div id="beats"></div>
+</aside>
+</main>
+<footer><button id="play"></button><button id="replay" title="从头重演">↺</button><div id="time"></div><div class="rail"><input type="range" min="0" step="0.001" aria-label="定位动作"></div><button id="speed">1×</button><div id="credit">山河卷　·　敌将录</div></footer>
+<script>/*APP*/</script>
+</html>

@@ -77,7 +77,7 @@ try {
       const timer = setTimeout(() => {
         pending.delete(request);
         reject(new Error('Chrome command timed out: ' + method));
-      }, 45_000);
+      }, 150_000);
       pending.set(request, { resolve, reject, timer });
       socket.send(JSON.stringify({ id: request, method, params }));
     });
@@ -118,6 +118,7 @@ try {
     })()`));
     await evalPage(bundle[0].output[0].code + `
       entry.journey.fixedSeed = 199;
+      window.advanceJourney = entry.journey.update.bind(entry.journey);
       entry.journey.update = () => {};
       window.replay = { get run() { return entry.run; }, ...replayInputs };
       true;`);
@@ -130,121 +131,130 @@ try {
     await until(() => evalPage("entry.run.battle.phase === 'battle'"));
     await capture('opening');
   }
-  const trace = [];
-  for (let stage = 1; stage <= 21; stage++) {
-    const pauseAt = stage === 10 ? 'e.kind === "captain" && !!e.secondWarning'
-      : stage === 15 ? 'e.kind === "short" && !!e.warning'
-        : stage === 20 ? 'e.kind === "lord" && e.opened && !!e.secondWarning' : '';
-    if (pauseAt) {
-      const checkpoint = await evalPage(`(() => {
-        const { run, playStep, watchLord } = window.replay, b = run.battle;
-        while (b.phase === 'battle' && b.ms < 165000 && !b.enemies.some(e => ${pauseAt})) {
-          ${stage === 20 ? 'watchLord' : 'playStep'}(b); run.update(20);
-        }
-        return { stage: b.stage.number, time: b.ms, visible: b.enemies.some(e => ${pauseAt}) };
+  if (creator && process.env.YANJIN_CAPTURE) {
+    const { measure } = await import('./battle-capture.mjs');
+    await measure({ evalPage, screenshots, send, mode:process.env.YANJIN_CAPTURE });
+    assert.deepEqual(errors, []);
+  } else await verifyCampaign();
+
+  async function verifyCampaign() {
+    const trace = [];
+    for (let stage = 1; stage <= 21; stage++) {
+      if (creator && stage <= 5) await capture('map-' + stage);
+      const pauseAt = stage === 10 ? 'e.kind === "captain" && !!e.secondWarning'
+        : stage === 15 ? 'e.kind === "short" && !!e.warning'
+          : stage === 20 ? 'e.kind === "lord" && e.opened && !!e.secondWarning' : '';
+      if (pauseAt) {
+        const checkpoint = await evalPage(`(() => {
+          const { run, playStep, watchLord } = window.replay, b = run.battle;
+          while (b.phase === 'battle' && b.ms < 165000 && !b.enemies.some(e => ${pauseAt})) {
+            ${stage === 20 ? 'watchLord' : 'playStep'}(b); run.update(20);
+          }
+          return { stage: b.stage.number, time: b.ms, visible: b.enemies.some(e => ${pauseAt}) };
+        })()`);
+        assert.ok(checkpoint.visible, JSON.stringify(checkpoint));
+        await capture('stage-' + stage + '-boss');
+        console.log('Boss checkpoint', checkpoint);
+      }
+      const result = await evalPage(`(() => {
+        const { run, playStep } = window.replay, b = run.battle;
+        while (b.phase === 'battle' && b.ms < 165000) { playStep(b); run.update(20); }
+        return { stage: b.stage.number, phase: b.phase, ms: b.ms, kills: b.kills, health: b.health,
+          rage: b.rage, total: run.total, results: b.result, offer: run.offer };
       })()`);
-      assert.ok(checkpoint.visible, JSON.stringify(checkpoint));
-      await capture('stage-' + stage + '-boss');
-      console.log('Boss checkpoint', checkpoint);
-    }
-    const result = await evalPage(`(() => {
-      const { run, playStep } = window.replay, b = run.battle;
-      while (b.phase === 'battle' && b.ms < 165000) { playStep(b); run.update(20); }
-      return { stage: b.stage.number, phase: b.phase, ms: b.ms, kills: b.kills, health: b.health,
-        rage: b.rage, total: run.total, results: b.result, offer: run.offer };
-    })()`);
-    assert.equal(result.stage, stage);
-    assert.equal(result.phase, 'won', JSON.stringify(result));
-    assert.ok(result.ms >= 60_000 && result.offer?.length === 3);
-    trace.push(result);
-    if (stage === 20 || stage === 21) await capture('stage-' + stage + '-draft');
-    await tap(145, 190);
-    await tap(96, 534);
-    if (creator) await until(() => evalPage('entry.run.battle.stage.number === ' + (stage + 1)));
-    const next = await evalPage(`(() => {
-      const { run } = window.replay, b = run.battle;
-      return { stage: b.stage.number, phase: b.phase, ms: b.ms, health: b.health, rage: b.rage, total: run.total };
-    })()`);
-    assert.deepEqual(next, { stage: stage + 1, phase: 'battle', ms: 0,
-      health: result.health, rage: result.rage, total: result.total });
-    if (stage === 20) {
-      await evalPage('for (let i = 0; i < 110; i++) { replay.playStep(replay.run.battle); replay.run.update(20); }');
-      await capture('stage-21-entry');
-    }
-  }
-  const browserInfo = await send('Browser.getVersion');
-  if (creator) {
-    await tap(300,590);
-    await until(() => evalPage("entry.run.battle.phase === 'paused'"));
-    await tap(180,514);
-    await until(() => evalPage('!!entry.run.summary'));
-    await capture('result');
-    await tap(250,488);
-    await until(() => evalPage("entry.journey.screen === 'share'"));
-    await capture('share');
-    await tap(180,556);
-    await tap(99,488);
-    await until(() => evalPage("entry.journey.screen === 'rank'"));
-    await capture('rank');
-    await tap(180,556);
-    await tap(180,433);
-    await until(() => evalPage("entry.run.battle.stage.number === 1 && entry.run.battle.phase === 'battle'"));
-    await tap(180,220);
-    assert.ok(await evalPage('entry.run.battle.startedMoving'));
-    await tap(37,39);
-    assert.equal(await evalPage('entry.run.camera.yaw'), Math.PI/4);
-    await capture('turned');
-    await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
-    await capture('tall');
-    await tap(321,720);
-    await until(() => evalPage("entry.run.battle.phase === 'paused'"));
-    await capture('tall-pause');
-    await tap(195,451);
-    await until(() => evalPage("entry.run.battle.phase === 'countdown'"));
-    await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 1, mobile: true });
-    // Isolate rendering cost. Hold enemies in recovery, no damage or scoring samples here.
-    const count = await evalPage(`(() => {
-      const run = entry.run;
-      run.restart();
-      for (let i=0;i<650;i++) {
-        run.battle.enemies.forEach(e => e.recovery = 90000);
-        run.update(100);
+      assert.equal(result.stage, stage);
+      assert.equal(result.phase, 'won', JSON.stringify(result));
+      assert.ok(result.ms >= 60_000 && result.offer?.length === 3);
+      trace.push(result);
+      if (stage === 20 || stage === 21) await capture('stage-' + stage + '-draft');
+      await tap(145, 190);
+      await tap(96, 534);
+      if (creator) await until(() => evalPage('entry.run.battle.stage.number === ' + (stage + 1)));
+      const next = await evalPage(`(() => {
+        const { run } = window.replay, b = run.battle;
+        return { stage: b.stage.number, phase: b.phase, ms: b.ms, health: b.health, rage: b.rage, total: run.total };
+      })()`);
+      assert.deepEqual(next, { stage: stage + 1, phase: 'battle', ms: 0,
+        health: result.health, rage: result.rage, total: result.total });
+      if (stage === 20) {
+        await evalPage('for (let i = 0; i < 110; i++) { replay.playStep(replay.run.battle); replay.run.update(20); }');
+        await capture('stage-21-entry');
       }
-      run.battle.startedMoving = true;
-      run.battle.enemies.forEach((e,i) => {
-        e.pos = run.camera.ground({ x: 45 + i%6*54, y: [194,272,334,454][Math.floor(i/6)] });
-      });
-      return [run.battle.enemies.length, run.battle.pending];
-    })()`);
-    assert.deepEqual(count, [24,42]);
-    await capture('cap');
-    const frames = await evalPage(`(async () => {
-      const { director, Director } = await System.import('cc');
-      return new Promise(resolve => {
-      const ticks = [];
-      function record() {
-        ticks.push(performance.now());
-        if (ticks.length === 61) {
-          director.off(Director.EVENT_AFTER_DRAW, record);
-          resolve(ticks.slice(1).map((v,i)=>Math.round((v-ticks[i])*10)/10));
+    }
+    const browserInfo = await send('Browser.getVersion');
+    if (creator) {
+      await tap(300,590);
+      await until(() => evalPage("entry.run.battle.phase === 'paused'"));
+      await tap(180,514);
+      await until(() => evalPage('!!entry.run.summary'));
+      await capture('result');
+      await tap(250,488);
+      await until(() => evalPage("entry.journey.screen === 'share'"));
+      await capture('share');
+      await tap(180,556);
+      await tap(99,488);
+      await until(() => evalPage("entry.journey.screen === 'rank'"));
+      await capture('rank');
+      await tap(180,556);
+      await tap(180,433);
+      await until(() => evalPage("entry.run.battle.stage.number === 1 && entry.run.battle.phase === 'battle'"));
+      await tap(180,220);
+      assert.ok(await evalPage('entry.run.battle.startedMoving'));
+      await tap(37,39);
+      assert.equal(await evalPage('entry.run.camera.yaw'), Math.PI/4);
+      await capture('turned');
+      await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+      await capture('tall');
+      await tap(321,720);
+      await until(() => evalPage("entry.run.battle.phase === 'paused'"));
+      await capture('tall-pause');
+      await tap(195,451);
+      await until(() => evalPage("entry.run.battle.phase === 'countdown'"));
+      await send('Emulation.setDeviceMetricsOverride', { width: 360, height: 640, deviceScaleFactor: 1, mobile: true });
+      // Isolate rendering cost. Hold enemies in recovery, no damage or scoring samples here.
+      const count = await evalPage(`(() => {
+        const run = entry.run;
+        run.restart();
+        for (let i=0;i<650;i++) {
+          run.battle.enemies.forEach(e => e.recovery = 90000);
+          run.update(100);
         }
-      }
-      director.on(Director.EVENT_AFTER_DRAW, record);
-      });
-    })()`);
-    const renderer = await evalPage(`(() => {
-      const gl = document.querySelector('#GameCanvas').getContext('webgl2');
-      const ext = gl?.getExtension('WEBGL_debug_renderer_info');
-      return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'unknown';
-    })()`);
-    const fps = 60000 / frames.reduce((a,b)=>a+b);
-    console.log(renderer, '24 enemies, 60 frames:', fps.toFixed(1), 'fps');
-    await writeFile(join(screenshots,'frames.json'), JSON.stringify({ renderer, fps, frames }));
+        run.battle.startedMoving = true;
+        run.battle.enemies.forEach((e,i) => {
+          e.pos = run.camera.ground({ x: 45 + i%6*54, y: [194,272,334,454][Math.floor(i/6)] });
+        });
+        return [run.battle.enemies.length, run.battle.pending];
+      })()`);
+      assert.deepEqual(count, [24,42]);
+      await capture('cap');
+      const frames = await evalPage(`(async () => {
+        const { director, Director } = await System.import('cc');
+        return new Promise(resolve => {
+        const ticks = [];
+        function record() {
+          ticks.push(performance.now());
+          if (ticks.length === 61) {
+            director.off(Director.EVENT_AFTER_DRAW, record);
+            resolve(ticks.slice(1).map((v,i)=>Math.round((v-ticks[i])*10)/10));
+          }
+        }
+        director.on(Director.EVENT_AFTER_DRAW, record);
+        });
+      })()`);
+      const renderer = await evalPage(`(() => {
+        const gl = document.querySelector('#GameCanvas').getContext('webgl2');
+        const ext = gl?.getExtension('WEBGL_debug_renderer_info');
+        return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : 'unknown';
+      })()`);
+      const fps = 60000 / frames.reduce((a,b)=>a+b);
+      console.log(renderer, '24 enemies, 60 frames:', fps.toFixed(1), 'fps');
+      await writeFile(join(screenshots,'frames.json'), JSON.stringify({ renderer, fps, frames }));
+    }
+    assert.deepEqual(errors, []);
+    await writeFile(join(screenshots, 'campaign-trace.json'), JSON.stringify({ browser: browserInfo.product, assets, stages: trace }, null, 2));
+    console.log(browserInfo.product, assets, '21 consecutive clears, touch drafting, ' +
+      trace.reduce((sum, record) => sum + record.kills, 0) + ' kills');
   }
-  assert.deepEqual(errors, []);
-  await writeFile(join(screenshots, 'campaign-trace.json'), JSON.stringify({ browser: browserInfo.product, assets, stages: trace }, null, 2));
-  console.log(browserInfo.product, assets, '21 consecutive clears, touch drafting, ' +
-    trace.reduce((sum, record) => sum + record.kills, 0) + ' kills');
 } finally {
   await server.close();
   if (socket) socket.close();

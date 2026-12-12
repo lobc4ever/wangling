@@ -1,6 +1,6 @@
 import { CourtyardRun } from './controls.ts';
 import type { Button, RunEvents, RunResult } from './controls.ts';
-import type { BattleResult } from './battle.ts';
+import type { BattleResult, Cue } from './battle.ts';
 import { linked, PAIRS, seededRandom } from './cards.ts';
 import type { Stage } from './waves.ts';
 import { ENEMIES } from './waves.ts';
@@ -20,7 +20,7 @@ export interface Host {
   friends?: PlayerScore[];
   share?: (text: string) => void;
   demo?: boolean;
-  feedback?: (settings: Preferences, cue: 'hit' | 'kill' | 'play' | 'pause') => void;
+  feedback?: (settings: Preferences, cue: Cue | 'play' | 'pause', broken?: boolean) => void;
 }
 export const SAVE_KEY = 'yanjin.journey.v1';
 const defaults = { left: false, reduced: false, music: false, sound: true, vibrate: true };
@@ -109,6 +109,7 @@ export class Journey {
     for (let i = 0; i < this.draws; i++) random();
     return new CourtyardRun(this.events.onResult, () => { this.draws++; return random(); }, {
       onDraft: this.events.onDraft,
+      onSignal: (cue, broken) => this.host.feedback?.(this.settings, cue, broken),
       onDown: () => this.save(),
       onCheckpoint: () => this.save(),
       onFinish: result => this.finish(result),
@@ -265,14 +266,13 @@ export class Journey {
     if (this.hidden || this.screen !== 'play' || !this.active || this.pending) return;
     const battle = this.run.battle;
     if (battle.phase !== 'battle' && battle.phase !== 'countdown') return;
-    const { health, kills } = battle;
     this.run.update(ms);
     if (!this.playing) {
       this.host.feedback?.(this.settings, 'pause');
       return;
     }
     for (const e of battle.enemies) this.seen.add(ENEMIES[e.kind].name);
-    this.host.feedback?.(this.settings, health > battle.health ? 'hit' : kills < battle.kills ? 'kill' : 'play');
+    this.host.feedback?.(this.settings, 'play');
     if (battle.ms - this.lastSave >= 2000) this.save();
   }
 

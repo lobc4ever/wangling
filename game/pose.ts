@@ -3,6 +3,7 @@ import type { Point } from './field.ts';
 import type { Contact, CourtyardBattle, Enemy } from './battle.ts';
 import { isBoss } from './waves.ts';
 import type { AtlasEnemy } from './waves.ts';
+import { rollMotion, rollMs, sampleKeys } from './footwork.ts';
 
 const rest = { tilt: 0, leg: 0, arm: 0, yaw: 0, twist: 0, lean: 0, lift: 0, left: 0, cloth: 0, scale: 1 };
 export type Pose = typeof rest;
@@ -18,10 +19,9 @@ export function heroPose(b: CourtyardBattle, swipe?: Point) {
   const a = b.action, age = a ? b.ms - a.at : Infinity;
   let facing = b.facing;
   if (b.phase === 'lost') return { ...rest, tilt: -1.32, facing };
-  if (a?.kind === 'roll' && age < 240) {
-    const t = age / 240, tuck = Math.sin(t * Math.PI), turn = smooth(t) * 2 * Math.PI;
-    return { ...rest, tilt: turn, lift: 0.45 * (1 - Math.cos(turn)) + 0.14 * tuck,
-      leg: -0.65 * tuck, arm: -1.14 * tuck, left: -0.94 * tuck, cloth: -0.5 * tuck, facing };
+  if (b.rollStart !== undefined && b.ms-b.rollStart < rollMs) {
+    const roll = sampleKeys(rollMotion,b.ms-b.rollStart);
+    return { ...rest, tilt: roll.spine*Math.PI/180, lift: Math.max(roll.front[1],roll.rear[1]), roll, facing };
   }
   if (b.chargeAt !== null || swipe) {
     const pull = b.chargeAt === null ? 0.75 : clamp((b.ms - b.chargeAt) / 820, 0.28, 1);

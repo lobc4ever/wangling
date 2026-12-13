@@ -1,6 +1,6 @@
 {
   "name": "yanjin-courtyard",
-  "version": "0.7.0-rc.1",
+  "version": "0.8.0-rc.5",
   "private": true,
   "type": "module",
   "engines": {
@@ -12,6 +12,8 @@
     "preview": "vite --config preview/vite.config.ts",
     "serve": "vite preview --config preview/vite.config.ts --host 127.0.0.1",
     "build": "vite build --config preview/vite.config.ts",
+    "offline": "node tools/offline.mjs",
+    "model": "node tools/model.mjs",
     "board": "node tools/wechat.mjs",
     "candidate": "node tools/candidate.mjs",
     "acceptance": "node test/acceptance.mjs",
@@ -23,6 +25,7 @@
   "devDependencies": {
     "@cocos/creator-types": "3.8.7",
     "@types/three": "0.181.0",
+    "esbuild": "0.28.2",
     "typescript": "5.9.3",
     "vite": "7.3.8"
   }

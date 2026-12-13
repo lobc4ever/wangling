@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>无面行者 · 水墨掠行</title>
+<style>
+:root{--paper:#f7f5ec;--red:#ac2b1a;--ink:#222a26;--line:#babaae}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.6 "Microsoft YaHei",sans-serif}
+main{width:min(94%,1280px);margin:0 auto}header,.row,figure figcaption,footer{display:flex;align-items:center;gap:14px}
+header{padding:22px 0 15px;border-bottom:2px solid}h1{margin:0;font:600 clamp(26px,4vw,42px) KaiTi,serif;letter-spacing:.08em}
+small,.dim,footer{color:#59605a}.seal{background:var(--red);color:#fff;font:18px KaiTi,serif;writing-mode:vertical-rl;letter-spacing:.16em;padding:7px 4px 4px}
+code{font:14px Consolas,monospace;letter-spacing:.05em}.right{margin-left:auto}
+button,select{font:inherit;color:inherit;background:none;border:1px solid transparent;min-height:39px;padding:6px 14px;cursor:pointer;white-space:nowrap}
+button:hover,select,.outline{border-color:var(--line)}button[aria-pressed=true],#play{background:var(--ink);color:white}
+nav{display:flex;gap:4px;overflow-x:auto;padding:14px 0 9px}nav button{flex:1;padding:6px 8px}nav span{font:14px Consolas;margin-right:8px;color:var(--red)}nav button[aria-pressed=true] span{color:#f2bd9d}
+#views{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}figure{min-width:0;margin:0}figcaption{font:bold 18px/1.4 "Microsoft YaHei",sans-serif;padding:4px 0 9px;border-bottom:3px solid}figure+figure{color:var(--red)}
+figure canvas{display:block;width:100%;height:auto;background:#e6e5d9}#label{font:600 23px KaiTi,serif;color:var(--red)}#info{padding:14px 0;flex-wrap:wrap}
+#controls{border-top:1px solid var(--line);padding:15px 0;gap:8px;flex-wrap:wrap}#play{min-width:84px}
+#track{flex:1;min-width:128px;position:relative}input[type=range]{cursor:pointer;display:block;accent-color:var(--red);width:100%;margin:0}
+#cue{position:absolute;top:-8px;height:5px;width:2px;background:var(--red);pointer-events:none}input[type=checkbox]{accent-color:var(--red)}
+label{white-space:nowrap;cursor:pointer}footer{font-size:13px;padding:13px 0 22px;border-top:1px solid var(--line);flex-wrap:wrap}
+.source{position:fixed;top:0;left:-10000px;pointer-events:none}
+@media(max-width:780px){header{gap:9px;padding:14px 0}header small,header code{display:none}nav{padding-top:8px}
+#views{gap:6px}figcaption{font-size:14px;gap:2px!important}figcaption code{font-size:11px}button,select{font-size:14px;padding:6px 9px}
+#info{gap:5px;font-size:13px}#label{width:100%;font-size:19px}#track{order:-1;flex-basis:100%;margin:5px 0 10px}
+footer{gap:5px}footer .right{margin:0}#time{font-size:12px}#play{min-width:68px}}
+</style></head><body><main>
+<header><span class="seal">古渡</span><h1>无面行者</h1><small>水墨掠行</small><code class="right">SJ–08　 /　 v0.8.0-rc.5</code></header>
+<nav aria-label="动作片段"></nav>
+<div id="views">
+<figure><figcaption>原版 <code class="right">rc.4</code></figcaption><canvas width="660" height="476"></canvas></figure>
+<figure><figcaption>水墨掠行 <code class="right">rc.5</code></figcaption><canvas width="660" height="476"></canvas></figure>
+</div>
+<div class="row" id="info"><span id="label">正在铺纸…</span><span id="hint"></span><label class="right"><input type="checkbox" id="quiet"> 减弱特效</label></div>
+<div id="controls" class="row">
+<button id="play" disabled>播放</button><button class="outline" id="prev" aria-label="前一帧">− 帧</button><button class="outline" id="next" aria-label="后一帧">＋ 帧</button>
+<select aria-label="播放速度"><option value=".25">¼ 速</option><option value=".5">½ 速</option><option value="1" selected>原速</option></select>
+<div id="track"><div id="cue"></div><input aria-label="播放进度" type="range" step="10" min="0" max="1000" value="0"></div>
+<code id="time">0 ms</code><button class="outline" id="again">重播</button></div>
+<footer>双画面使用同一组操作和机位，红线标记观察时刻。<span class="right">空格暂停　← → 逐帧　/　松江古渡 · 替代敌模</span></footer>
+</main><script id="app"></script></body></html>

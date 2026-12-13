@@ -153,6 +153,9 @@ export class CourtyardBattle {
   private credits: { id: number; points: number; execution: boolean }[] = [];
   private lockedUntil = 0;
   private rolling: { direction: Point; origin: Point; start: number } | null = null;
+  // The transient action is cleared on restore. The renderer still needs the
+  // original roll clock when resuming halfway through a dodge.
+  get rollStart() { return this.rolling?.start; }
   private nextAuto = 0;
   private lastAuto = -Infinity;
   private autoStep = 0;

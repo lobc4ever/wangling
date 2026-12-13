@@ -3,8 +3,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { CourtyardRun } from '../../game/controls.ts';
 import { ELEVATION, HEIGHT, METRE, WIDTH } from '../../game/field.ts';
 import type { Point } from '../../game/field.ts';
-import { Wayfarer } from '../../game/wayfarer.ts';
+import { modelWash, presentation, Wayfarer } from '../../game/wayfarer.ts';
 import { trailingInk } from '../../game/brush.ts';
+import { InkParticles } from '../../game/ink-particles.ts';
 import { groundArt, sheet } from '../../game/terrain.ts';
 import { landscape } from '../../game/scenery.ts';
 import { atlasMotion, castOnScreen } from '../../game/pose.ts';
@@ -112,7 +113,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
   let source = 'placeholder';
   const base = new URL('models/', document.baseURI);
   const modelNames = ['Skull', 'Sentinel', 'Marshal'];
-  try {
+  if (location.protocol !== 'file:') try {
     const manifest = await fetch(new URL('courtyard.json', base));
     const { assets } = await manifest.json();
     if (!Array.isArray(assets) || !modelNames.every(name => assets.includes(name + '.glb'))) {
@@ -129,13 +130,16 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
   const scale = source === 'v2.2.0' ? { soldier: 0.79, spear: 1.063, general: 1.02 }
     : { soldier: 0.79, spear: 1.22, general: 1.63 };
   let visibleGround = '';
-  const hero = new Wayfarer(), player = new T.Group();
-  scene.add(player);
+  const hero = new Wayfarer(), player = new T.Group(), bloom=new T.Group();
+  const particles = new InkParticles();
+  scene.add(player,bloom);
   const enemies = new Map<number, Unit>();
   const pool = new Map<EnemyKind, Unit[]>();
   const actors = new Map<AtlasEnemy, ReturnType<typeof carve>>();
   const meshes = new Map<Ink, T.BufferGeometry>();
   const wash = new T.MeshBasicMaterial({ vertexColors: true, side: T.DoubleSide });
+  const wet = new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,transparent:true,depthWrite:false});
+  wet.forceSinglePass=true;
   let previous: CourtyardRun['battle'] | null = null;
   let width = 0, height = 0;
 
@@ -149,7 +153,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
         geometry.setIndex(mesh.indices);
         meshes.set(mesh, geometry);
       }
-      const part = (object.children[i] as T.Mesh | undefined) ?? new T.Mesh(geometry, wash);
+      const part = (object.children[i] as T.Mesh | undefined) ?? new T.Mesh(geometry, object===bloom?wet:wash);
       if (!part.parent) object.add(part);
       part.geometry = geometry;
       part.position.set(...transform.p);
@@ -180,6 +184,14 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
         width = pxWidth;
         height = pxHeight;
         renderer.setSize(width, height, false);
+        const detail=Math.min(6,Math.max(2,Math.ceil(width/WIDTH)));
+        if(paper.width!==WIDTH*detail) {
+          washMap.dispose();
+          paper.width=WIDTH*detail;
+          paper.height=HEIGHT*detail;
+          ctx.scale(detail,detail);
+          ctx.lineJoin='round';
+        }
       }
       const b = run.battle;
       if (visibleGround !== b.stage.model) {
@@ -192,7 +204,10 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       camera.position.set(focus.x + back.x * Math.cos(ELEVATION) * 38,
         Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
       camera.lookAt(focus.x, 0, focus.z);
-      drawParts(player,hero.sample(b,run.swipe));
+      const view=presentation(b.player,run.camera.yaw);
+      const body=view.parts(hero.sample(b,run.swipe,run.camera.yaw));
+      drawParts(player,body);
+      drawParts(bloom,modelWash(body).concat(view.parts(hero.plumes)));
       const cast = castOnScreen(b,run.reducedEffects);
       const visible = new Set(cast.map(item=>item.enemy.id));
 
@@ -238,6 +253,8 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
         text() {},
       };
       landscape(paint,run);
+      particles.update(run,body,hero.history[0]);
+      particles.paint(paint,run.camera);
       trailingInk(paint,run,hero.history);
       washMap.needsUpdate = true;
       renderer.clear();

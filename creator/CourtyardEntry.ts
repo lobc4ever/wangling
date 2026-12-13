@@ -443,9 +443,10 @@ export class CourtyardEntry extends Component {
       Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
     this.aim.set(focus.x, 0, focus.z);
     this.node.lookAt(this.aim);
-    const body=presentation(b.player,this.run.camera.yaw).parts(this.hero.sample(b,this.run.swipe,this.run.camera.yaw));
+    const view=presentation(b.player,this.run.camera.yaw);
+    const body=view.parts(this.hero.sample(b,this.run.swipe,this.run.camera.yaw));
     this.figure.show(body);
-    this.bloom.show(modelWash(body));
+    this.bloom.show(modelWash(body).concat(view.parts(this.hero.plumes)));
     this.drawTerrain();
     this.wash.begin();
     if (!this.terrain.active) {

@@ -9,33 +9,29 @@ function swipe(r,t,at,up=false) {
   if(t===at-60) r.drag(1,target);
   if(t===at) r.release(1,target);
 }
-const scenes=[
-  ['跑动折返','右跑时点左侧，观察承重脚和肩背。',500,1100,123],
-  ['出刀折返','弦月出手后 40 毫秒点左侧，看袖口的余势。',500,1100,133],
-  ['收刀折返','弦月出手后 200 毫秒点左侧，看低身换步。',500,1100,133],
-  ['回身弦月','向左折返途中上划，观察起笔、飞白和收锋。',960,1520,219],
-  ['蓄斩接跑','长按蓄满松手，随后点右侧，观察浓淡变化。',1000,1620,211],
-  ['收势入滚','弦月后同处双点，观察落肩、翻滚和抬脚。',620,1320,154],
-  ['迎敌连斩','点前方奔向敌群，看步幅和连斩如何衔接。',700,1820,195],
-];
+import {scenes} from './folio-scenes.mjs';
 function command(r,t,i) {
-  if(i===4) {
+  if(i===7) {
     if(t===100) r.press(1,point(180,390));
     if(t===1000) r.release(1,point(180,390));
     if(t===1080) tap(r,301);
-  } else if(i===6) {
+  } else if(i===8) {
     if(t===20) tap(r,180,177);
-  } else if(i===3) {
+  } else if(i===6) {
     if(t===420) tap(r,301);
     if(t===800) tap(r,59);
     swipe(r,t,960,true);
   } else {
     if(t===20) tap(r,301);
-    if(i===1 || i===5) swipe(r,t,460);
-    if(i===2) swipe(r,t,300);
+    if(i===2 || i===5) swipe(r,t,460);
+    if(i===3) swipe(r,t,300);
     if(i===5) {
       if(t===520 || t===620) tap(r,282,387);
-    } else if(t===500) tap(r,59);
+    } else if(i!==0 && t===500) tap(r,59);
+    if(i===1 || i===4) {
+      if(t===680) tap(r,301);
+      if(t===1120) tap(r,59);
+    }
   }
 }
 function paper(ctx) {
@@ -67,14 +63,15 @@ async function panel([make,Run,paint],canvas) {
   const ctx=canvas.getContext('2d',{alpha:false});
   ctx.lineCap=ctx.lineJoin='round';
   const ink=paper(ctx);
-  return (scene,t,reset,quiet)=>{
+  return (scene,t,reset,quiet,present)=>{
     if(reset) run.restart();
     run.reducedEffects=quiet;
-    if(t) run.update(20);
+    if(t) run.update(10);
     command(run,t,scene);
+    if(!present) return;
     world.draw(run);
     const zoom=canvas.width/scenes[scene][4];
-    const focus=scene===3?336:scene===4?364:scene===6?333:350;
+    const focus=scene===6?336:scene===7?364:scene===8?333:350;
     ctx.setTransform(zoom,0,0,zoom,canvas.width/2-180*zoom,canvas.height/2-focus*zoom);
     ctx.drawImage(source,0,0,360,640);
     paint(ink,run);
@@ -85,11 +82,12 @@ export async function folio(builds) {
   try {
     const views=Array.from(document.querySelectorAll('figure canvas'));
     const panels=await Promise.all(builds.map((b,i)=>panel(b,views[i])));
-    let scene=0,ms=-20,playing=false,last=0,accum=0;
+    let scene=0,ms=-10,playing=false,last=0,accum=0;
     const track=el('input[type=range]'),play=el('#play'),quiet=el('#quiet');
     const choose=(n,pause=false)=>{
-      scene=n;ms=-20;
-      const [name,note,cue,end]=scenes[n];
+      scene=n;ms=-10;
+      const [name,note,cue,end,,reduced]=scenes[n];
+      quiet.checked=reduced;
       el('#label').textContent=name;
       el('#hint').textContent=note;
       el('#cue').style.left=cue*100/end+'%';
@@ -98,13 +96,16 @@ export async function folio(builds) {
       seek(0);
       run(!pause);
     };
-    function seek(to,redraw=false){
+    function seek(to,redraw=false,live=false){
       const end=scenes[scene][3];
-      const goal=Math.max(0,Math.min(end,Math.round(to/20)*20));
-      if(goal<ms || redraw) ms=-20;
+      const goal=Math.max(0,Math.min(end,Math.round(to/10)*10));
+      if(goal<ms || redraw) ms=-10;
       while(ms<goal) {
-        ms+=20;
-        for(const draw of panels) draw(scene,ms,ms===0,quiet.checked);
+        ms+=10;
+        // Advance every input tick, but submit only one pair of WebGL
+        // frames per refresh in live playback. Export uses all samples.
+        const present=!live || ms===goal || ms===0;
+        for(const draw of panels) draw(scene,ms,ms===0,quiet.checked,present);
       }
       track.value=ms;
       el('#time').textContent=ms+' / '+end+' ms';
@@ -116,9 +117,8 @@ export async function folio(builds) {
     }
     if(window.captureFrame) {
       for(let i=0;i<scenes.length;i++) {
-        quiet.checked=i<3;
         choose(i,true);
-        for(let t=0;t<=scenes[i][3];t+=20) {
+        for(let t=0;t<=scenes[i][3];t+=10) {
           seek(t);
           await window.captureFrame(i,t,views,scenes[i]);
         }
@@ -133,8 +133,8 @@ export async function folio(builds) {
     });
     play.disabled=false;
     play.onclick=()=>run(!playing);
-    el('#prev').onclick=()=>{run(false);seek(ms-20);};
-    el('#next').onclick=()=>{run(false);seek(ms+20);};
+    el('#prev').onclick=()=>{run(false);seek(ms-10);};
+    el('#next').onclick=()=>{run(false);seek(ms+10);};
     el('#again').onclick=()=>choose(scene);
     track.oninput=()=>{run(false);seek(+track.value);};
     quiet.onchange=()=>seek(ms,true);
@@ -147,10 +147,10 @@ export async function folio(builds) {
     function tick(now) {
       if(playing && !document.hidden) {
         accum+=Math.min(80,now-last)*Number(el('select').value);
-        if(accum>=20) {
-          const delta=Math.floor(accum/20)*20;
+        if(accum>=10) {
+          const delta=Math.floor(accum/10)*10;
           accum-=delta;
-          seek(ms>=scenes[scene][3]?0:ms+delta);
+          seek(ms>=scenes[scene][3]?0:ms+delta,false,true);
         }
       }
       last=now;

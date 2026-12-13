@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CourtyardRun } from '../game/controls.ts';
 import { Wayfarer, bindings, links, presentation, modelWash, figureScale } from '../game/wayfarer.ts';
-import { gait, rollKeys, rollMotion, sampleKeys, steps, strideLength } from '../game/footwork.ts';
+import { glidePose, rollKeys, rollMotion, sampleKeys, steps } from '../game/footwork.ts';
 import { soak, wetStroke } from '../game/wash.ts';
 import { trailingInk } from '../game/brush.ts';
 import { add, length, delta } from '../game/field.ts';
@@ -45,7 +45,7 @@ test('SJ-08: twelve keyed stances, blank face, washed pigments and two independe
     }
     assert.ok(tones.size>100);
     const layer=modelWash(parts);
-    assert.equal(layer.length,8);
+    assert.equal(layer.length,16); // coat, brim, two hems and six washed parts per side
     for(const {mesh,transform} of layer){
       assert.ok(parts.some(part=>part.transform===transform));
       const alpha=mesh.colors.filter((v,i)=>i%4===3);
@@ -135,7 +135,8 @@ test('reduced effects keep both pieces of silk while turn and foot marks are sup
   const colors=new Set<string>();
   trailingInk({polygon(_,c){colors.add(c);},rect(_,c){colors.add(c);},path(){},text(){}},r,h.history);
   assert.deepEqual([...colors],['#cc1717']);
-  assert.ok(h.history[0].pivot<250);
+  assert.equal(h.history[0].turn?.pivot.step,'push');
+  assert.ok(h.history[0].turn!.land>0);
 });
 
 test('display size and all attachment distances scale around the same stationary foot origin',()=>{
@@ -153,7 +154,7 @@ test('display size and all attachment distances scale around the same stationary
   }
 });
 
-test('spline and breakdowns retain contacts, alternate wrists and carry velocity across a stride',()=>{
+test('spline and breakdowns retain all roll contacts',()=>{
   assert.equal(rollMotion.length,15);
   for(const k of rollKeys){
     const pose=sampleKeys(rollMotion,k.at);
@@ -165,15 +166,37 @@ test('spline and breakdowns retain contacts, alternate wrists and carry velocity
     const p=sampleKeys(rollMotion,i);
     assert.ok(p.front[1]>=.095-eps&&p.rear[1]>=.095-eps&&p.palm[1]>=.08-eps);
   }
-  const a=gait(0),b=gait(strideLength);
-  assert.ok(a.grip[0]-b.grip[0]>.55&&a.palm[0]-b.palm[0]<-.55);
-  for(const part of ['front','rear','grip','palm'] as const){
-    const dx=1e-5,at=(offset:number)=>gait(strideLength+offset)[part][0];
-    assert.ok(Math.abs((at(-dx)+at(dx)-2*at(0))/dx)<.002);
-  }
 });
 
-test('running, pivot and live roll avoid a single-frame reset of the moving joints',()=>{
+test('one push sustains the glide and the trailing leg returns on landing',()=>{
+  const actor=new Wayfarer(),r=new CourtyardRun();
+  r.restart();
+  const heights:number[]=[];
+  for(let t=0;t<=2080;t+=10){
+    if(t) r.update(10);
+    if(t===20) r.battle.move(add(r.battle.player,{x:1,z:0}));
+    actor.sample(r.battle);
+    const h=actor.history[0];
+    if(t>=340 && t<=1240){
+      const [x,y,z]=presentation(h.origin,0).map(h.brim);
+      heights.push(r.camera.project({x,z},y).y);
+      assert.ok(h.limbs.every(l=>l.leg[2][1]>.24));
+      assert.ok(h.limbs[1].mist>.95 && h.limbs[0].mist===0);
+      assert.ok(actor.plumes[1].transform.s[0]>.95);
+    }
+  }
+  assert.ok(Math.max(...heights)-Math.min(...heights)<.6);
+  const landed=actor.history[0];
+  assert.ok(!r.battle.walking);
+  for(const limb of landed.limbs) {
+    near(limb.leg[2][1],.095);
+    near(limb.mist,0);
+  }
+  assert.deepEqual(glidePose(460,-1).front,glidePose(460,1).rear);
+  assert.equal(actor.history.filter(frame=>frame.contact).length,1);
+});
+
+test('glide, pivot and live roll avoid a single-frame reset of the moving joints',()=>{
   const r=new CourtyardRun(),actor=new Wayfarer();
   r.restart();
   let prev:number[][]=[],vel:number[][]=[],peak=0;

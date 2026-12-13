@@ -106,6 +106,25 @@ function limbInk(core:Ink,upper:boolean,leg:boolean) {
   }
 }
 
+// Dilute the rear calf into a bundle of wet, tapering strokes. The bundle
+// is a mesh, visible from either side even when screen effects are reduced.
+export function glideWash() {
+  const wet=new Ink();
+  for(let j=0;j<17;j++){
+    const a=j*2.4, thin=j>=12;
+    const length=1.78+.32*Math.cos(a*1.72)+(thin?.37:0);
+    fibre(wet,24,(u,s)=>{
+      const breadth=Math.sin(Math.PI*u)**.69;
+      const t=length*u;
+      const fan=((thin?.27:.14)*Math.cos(a)+s*(thin?.038:.22))*breadth;
+      const bend=.105*Math.sin(4.8*t+a)*u;
+      return [(.12*Math.sin(a)+.18*s)*breadth+.21*u*u,
+        -.44*Math.sin(t*1.34)-.095*Math.sin(4.5*t)+fan+bend,-t];
+    },thin?.69:.20,.035+.023*(j%4),u=>Math.sin(Math.PI*u)**.62*(1.38-1.16*u));
+  }
+  return wet;
+}
+
 function crown() {
   const m = new Ink();
   // Upright neck socket to brim = .57 m, diameter 1.84 m at 2.49 m tall.

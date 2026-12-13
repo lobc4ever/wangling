@@ -204,9 +204,10 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       camera.position.set(focus.x + back.x * Math.cos(ELEVATION) * 38,
         Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
       camera.lookAt(focus.x, 0, focus.z);
-      const body=presentation(b.player,run.camera.yaw).parts(hero.sample(b,run.swipe,run.camera.yaw));
+      const view=presentation(b.player,run.camera.yaw);
+      const body=view.parts(hero.sample(b,run.swipe,run.camera.yaw));
       drawParts(player,body);
-      drawParts(bloom,modelWash(body));
+      drawParts(bloom,modelWash(body).concat(view.parts(hero.plumes)));
       const cast = castOnScreen(b,run.reducedEffects);
       const visible = new Set(cast.map(item=>item.enemy.id));
 

@@ -85,9 +85,11 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
     soak(p,brim,14,.61,1.8,1.12,.62);
     soak(p,waist,12,.53,4,1.1,.9);
     wetStroke(p,[brim,shoulder,waist,tail,point(1.25,.19,.14)],5.6,.32,3,.56);
+    const glide=Math.max(...now.limbs.map(l=>l.mist));
+    if(glide>.02) soak(p,proj([origin.x,0,origin.z]),13,.36,2.2,.43*glide,.17);
     if(pace>.15) {
       const wisp=[shoulder,mix(waist,tail,.37),tail,point(1.32,-.16,.4),point(1.91,.16,.15)];
-      wetStroke(p,wisp,4.6,.38,1.66,.62*pace);
+      wetStroke(p,wisp,4.6,.38,1.66,.62*pace*(1-.58*glide));
     }
     const stroke=(n:number,curve:(u:number)=>XY,width:number,seed=0)=>{
       const pts=Array.from({length:n+1},(_,i)=>curve(i/n));
@@ -115,6 +117,7 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
     for(const [index,limb] of now.limbs.entries()) {
       for(const part of ['arm','leg'] as const) {
         const [a,b,c]=limb[part].map(attached);
+        const core=part==='leg'?1-.94*limb.mist:1;
         const end=sampleAt(past,past.limbs[index][part][2]);
         const travel=Math.min(1,Math.hypot(end.x-c.x,end.y-c.y)/9);
         const fluid=part==='arm'?.74:limb.free;
@@ -123,22 +126,23 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
         const edge=mix(c,end,pull*.43);
         const path=curve(a,bend,mix(bend,c,.55),edge);
         const pts=Array.from({length:17},(_,i)=>path(i/16));
-        wetStroke(p,pts,2.65+1.21*pull,.07+.11*pull,index*3,.64+.28*pull);
+        wetStroke(p,pts,2.65+1.21*pull,.07+.11*pull,index*3,core*(.64+.28*pull));
         if(pull>.14) {
           const drag=curve(b,c,mix(c,end,.61),end);
-          wetStroke(p,Array.from({length:14},(_,i)=>drag(i/13)),1.15+1.68*pull,.26,index+1,.74*pull);
+          wetStroke(p,Array.from({length:14},(_,i)=>drag(i/13)),1.15+1.68*pull,.26,index+1,.74*pull*core);
         }
       }
     }
     // Let go of the coat stroke on shoulder contact. Its old end is a world
     // position, so stopping or changing direction bends it instead of moving it.
-    if(pace>.06 && pivot>180) {
+    if(pace>.06) {
       const life=rolling?165:260;
       let oldest=now;
       for(const h of history) if(ms-h.ms<=life) oldest=h;
-      const swing=Math.sin(ms*.016)*.27;
+      const swing=Math.sin(ms*.006)*.14;
       const back=mix(point(2.43,.34,.39+swing),sampleAt(oldest,oldest.waist),.37);
-      const draw=rolling?Math.max(0,1-roll/108,(roll-210)/43):Math.min(1,(roll-210)/43);
+      const draw=rolling?Math.max(0,1-roll/108,(roll-210)/43):
+        Math.min(1,(roll-210)/75)*(1-.83*glide)*(1-(now.turn?.swing??0));
       if(draw>0){
         stroke(18,curve(attached(now.waist),point(.9,.16,.22),point(1.38,-.27,.91+swing),back),4.9*pace*draw,3);
         stroke(15,curve(attached(now.sleeve),point(.86,.18,.71),point(1.25,-.14,1.19),point(1.96,.29,.85+swing)),2.1*pace*draw,5);

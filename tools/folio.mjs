@@ -3,9 +3,9 @@
 import {build} from 'esbuild';
 import {mkdir,readFile,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
-const before=resolve(process.argv[2] || '../rc3');
+const before=resolve(process.argv[2] || '../rc4');
 const version=JSON.parse(await readFile(resolve(before,'package.json'),'utf8')).version;
-if(version!=='0.8.0-rc.3') throw Error('请提供 v0.8.0-rc.3 的源码目录');
+if(version!=='0.8.0-rc.4') throw Error('请提供 v0.8.0-rc.4 的源码目录');
 const side=(base,name)=>{
   const path=f=>JSON.stringify(resolve(base,f).replaceAll('\\','/'));
   return 'import {makeWorld as world'+name+'} from '+path('preview/src/world.ts')+';'+

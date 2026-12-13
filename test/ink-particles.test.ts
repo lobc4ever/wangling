@@ -50,12 +50,15 @@ test('ink detaches from real hem and cuff vertices and keeps flying through a re
       }
       assert.ok(nearest<1e-7);
       found.add(d.source.split('.')[0]);
-      first??={drop:d,predicted:location(d,430)};
+      // Since rc.4 only a turn, roll or strike sheds from the garment.
+      // Sample after the actual emission, even for a late turn.
+      assert.ok(d.born>=380);
+      first??={drop:d,predicted:location(d,d.born+50)};
     }
   }
   assert.deepEqual(found,new Set(['Hem','Cuff']));
   assert.ok(first);
-  assert.deepEqual(location(first.drop,430),first.predicted);
+  assert.deepEqual(location(first.drop,first.drop.born+50),first.predicted);
   assert.notEqual(first.predicted.x,first.drop.x);
 });
 
@@ -112,13 +115,14 @@ test('released particles do not affect combat, pause or save data and emit once 
   draw();
   for(let i=0;i<20;i++) step();
   const count=()=>ink.drops.filter(d=>d.source==='landing').length;
-  assert.equal(count(),9);
+  assert.equal(count(),5);
+  assert.ok(ink.drops.filter(d=>d.source==='landing').every(d=>d.born===200));
   r.battle.pause();
   const state=structuredClone(r.snapshot()), marks=paint();
   for(let i=0;i<10;i++){step();draw();}
   assert.deepEqual(r.snapshot(),state);
   assert.deepEqual(paint(),marks);
-  assert.equal(count(),9);
+  assert.equal(count(),5);
   assert.ok(ink.drops.some(d=>d.source==='Cuff.R'));
 });
 

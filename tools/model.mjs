@@ -7,8 +7,8 @@ import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
 import {Wayfarer,bindings,links} from '../game/wayfarer.ts';
-import {rollMotion,steps} from '../game/footwork.ts';
-import {bleedOf} from '../game/wayfarer-mesh.ts';
+import {glideKeys,rollMotion,steps} from '../game/footwork.ts';
+import {bleedOf,glideWash} from '../game/wayfarer-mesh.ts';
 
 globalThis.FileReader ??= class {
   async readAsArrayBuffer(blob) {
@@ -26,6 +26,20 @@ function bone(name,parent) {
   return b;
 }
 const root=bone('Pelvis');
+// Separate transparent mesh nodes share one geometry. Keep them off the
+// shortened shin scale and retain the original 57-joint skin.
+const pigment=glideWash();
+const veil=new T.BufferGeometry();
+veil.setAttribute('position',new T.Float32BufferAttribute(pigment.positions,3));
+veil.setAttribute('color',new T.Float32BufferAttribute(pigment.colors,4));
+veil.setIndex(pigment.indices);
+const ink=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,transparent:true,depthWrite:false});
+const plumes=['Glide_R','Glide_L'].map(name=>{
+  const mesh=new T.Mesh(veil,ink);
+  mesh.name=name;
+  scene.add(mesh);
+  return mesh;
+});
 const joints=[],skin=[];
 const parents=[-1,0,1,-1,-1, -1,5,6,0,8,9,10, -1,12,13,0,15,16];
 for(const [i,name] of bindings.entries()) {
@@ -47,6 +61,10 @@ function setWorld(b,p,q) {
 }
 function pose(rig,clip,ms) {
   const parts=rig.study(ms,clip);
+  rig.plumes.forEach(({transform:{p,q,s}},i)=>{
+    setWorld(plumes[i],p,q);
+    plumes[i].scale.fromArray(s);
+  });
   const snapshot=rig.history[0];
   root.position.fromArray(snapshot.waist);
   parts.forEach(({transform:{p,q,s}},i)=>{
@@ -95,7 +113,7 @@ for(const [side,chain] of scarves.entries()) {
   }
 }
 const skeleton=new T.Skeleton(bones);
-let triangles=0;
+let triangles=plumes.length*pigment.indices.length/3;
 function attach(name,transparent) {
   const geo=new T.BufferGeometry();
   geo.setAttribute('position',new T.Float32BufferAttribute(position,3));
@@ -123,10 +141,11 @@ for(const [i,part] of parts.entries()) {
 attach('SJ08_wash',true);
 function bake(clip,times) {
   const rig=new Wayfarer();
-  const motion=bones.map(()=>({p:[],q:[],s:[]}));
+  const nodes=[...bones,...plumes];
+  const motion=nodes.map(()=>({p:[],q:[],s:[]}));
   for(const ms of times){
     pose(rig,clip,ms);
-    for(const [i,b] of bones.entries()){
+    for(const [i,b] of nodes.entries()){
       const {p,q,s}=motion[i];
       p.push(...b.position.toArray());
       const rot=b.quaternion.toArray();
@@ -137,17 +156,18 @@ function bake(clip,times) {
   }
   const seconds=times.map(t=>t/1000);
   const tracks=[];
-  for(const [i,b] of bones.entries()){
+  for(const [i,b] of nodes.entries()){
     const {p,q,s}=motion[i];
     tracks.push(new T.VectorKeyframeTrack(b.name+'.position',seconds,p),
       new T.QuaternionKeyframeTrack(b.name+'.quaternion',seconds,q));
     if(s.some(v=>v!==1)) tracks.push(new T.VectorKeyframeTrack(b.name+'.scale',seconds,s));
   }
-  return new T.AnimationClip(clip==='steps'?'Ferry_12':'Roll_240ms',-1,tracks);
+  return new T.AnimationClip({steps:'Ferry_12',roll:'Roll_240ms',glide:'Ink_Glide'}[clip],-1,tracks);
 }
 const animations=[
   bake('steps',Array.from({length:97},(_,i)=>i*1000/48)),
   bake('roll',[...new Set([...Array.from({length:49},(_,i)=>i*5),...rollMotion.map(k=>k.at)])].sort((a,b)=>a-b)),
+  bake('glide',Array.from({length:141},(_,i)=>i*10)),
 ];
 pose(new Wayfarer(),'steps',0);
 const glb=await new GLTFExporter().parseAsync(scene,{binary:true,animations,trs:true});
@@ -161,21 +181,21 @@ if(!process.argv.includes('--export-only')) {
   assert.equal(tint.material.transparent,true);
   assert.equal(tint.geometry.attributes.color.itemSize,4);
   assert.equal(tint.skeleton.bones[0],model.skeleton.bones[0]);
-  assert.equal(loaded.animations.length,2);
+  assert.equal(loaded.animations.length,3);
   const mixer=new T.AnimationMixer(loaded.scene);
   for(const [i,clip] of loaded.animations.entries()) {
-    assert.ok(Math.abs(clip.duration-[2,.24][i])<1e-5);
+    assert.ok(Math.abs(clip.duration-[2,.24,1.4][i])<1e-5);
     mixer.stopAllAction();
     const action=mixer.clipAction(clip);
     action.setLoop(T.LoopOnce,1);
     action.clampWhenFinished=true;
     action.play();
     const expected=new Wayfarer();
-    const times=i?rollMotion.map(k=>k.at):steps.map(k=>k.at*1000/24);
+    const times=i===0?steps.map(k=>k.at*1000/24):(i===1?rollMotion:glideKeys).map(k=>k.at);
     for(const ms of times){
       mixer.setTime(ms/1000);
       loaded.scene.updateMatrixWorld(true);
-      const sample=expected.study(ms,i?'roll':'steps');
+      const sample=expected.study(ms,['steps','roll','glide'][i]);
       for(const [j,b] of joints.entries()){
         const p=loaded.scene.getObjectByName(b.name).getWorldPosition(new T.Vector3());
         assert.ok(p.distanceTo(new T.Vector3(...sample[j].transform.p))<1e-4,b.name+' @ '+ms);

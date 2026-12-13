@@ -63,8 +63,8 @@ export function sampleKeys(keys:Stance[],time:number) {
   if(end<0) return {...keys[keys.length-1]};
   if(!end) return {...keys[0]};
   const a=keys[end-1],b=keys[end];
-  const p=keys[end-2]??(keys===stride?prevStep:a);
-  const c=keys[end+1]??(keys===stride?nextStep:b);
+  const p=keys[end-2]??a;
+  const c=keys[end+1]??b;
   const span=b.at-a.at,u=(time-a.at)/span;
   const spline=(pick:(k:Stance)=>number)=>{
     const x=pick(a),y=pick(b),m=(y-x)/span;
@@ -98,44 +98,48 @@ export const rollMotion=[
   rollKeys[7],
 ];
 
-// Alternate stance and passing feet. Each foot has a grounded interval,
-// push-off, folded recovery and extension. Shoulder swing lags hip rotation.
-export const strideLength=1.02;
-const stride=[
-  {...steps[4],at:0,front:[.51,.095,0] as Foot,rear:[-.53,.22,26] as Foot},
-  key(.14,[.01,.62],36,10,[.32,.095,0],[-.51,.36,54],[-.45,1.02],[.86,1.06],18,41,1.01),
-  key(.31,[.018,.7],40,10,[.08,.095,0],[-.21,.52,64],[-.42,1.12],[.85,1.20],15,47,.89),
-  key(.47,[0,.77],39,9,[-.18,.095,0],[.18,.56,50],[-.43,1.20],[.88,1.32],12,53,.78),
-  key(.59,[0,.86],42,9,[-.38,.151,21],[.49,.56,18],[-.39,1.32],[.89,1.38],7,61,.81),
-  key(.73,[0,.93],44,9,[-.63,.31,47],[.72,.44,-13],[-.35,1.38],[.89,1.38],4,66,.85),
-  key(.88,[0,.78],39,10,[-.68,.32,40],[.68,.18,-9],[-.37,1.18],[.87,1.22],9,58,1.03),
-  {...steps[4],at:1,front:[-.53,.22,26] as Foot,rear:[.51,.095,0] as Foot},
+// A single impulse launches the figure. The rear leg stays long until a
+// turn or a landing; the head must not bounce with a hidden walk cycle.
+// Timeline in ms. The middle span can be held for any travel distance.
+export const glideKeys=[
+  {...steps[0],at:0},
+  key(  70,[ .01,.68],23, 4, [.33,.095, 0],[-.37,.095, 0],[-.28,.80],[.56, .86],24,18,.30),
+  key( 150,[ .05,.66],41, 8, [.38,.193, 7],[-.64,.112,25],[-.44,.86],[.83, .99],11,44,.58),
+  key( 280,[ .06,.75],46, 8, [.25,.32,12],[-.88,.392,57],[-.50,.96],[.84,1.09], 6,49,.78),
+  key( 610,[ .06,.75],46, 8, [.25,.32,12],[-.88,.392,57],[-.50,.96],[.84,1.09], 6,49,.78),
+  key( 930,[ .06,.75],46, 8, [.25,.32,12],[-.88,.392,57],[-.50,.96],[.84,1.09], 6,49,.78),
+  key(1050,[ .02,.68],34, 7, [.41,.095, 0],[-.63,.173,22],[-.39,.80],[.72, .92],17,33,1.0),
+  key(1150,[-.01,.64],20, 3, [.28,.095, 0],[-.33,.095, 0],[-.31,.84],[.48, .97],24,21,.68),
+  {...steps[0],at:1400},
 ];
-function exchange(k:Stance,offset:number) {
-  return {...k,at:k.at+offset,front:k.rear,rear:k.front};
-}
-const prevStep=exchange(stride[stride.length-2],-1),nextStep=exchange(stride[1],1);
-const smooth=(n:number)=>{const t=clamp(n,0,1); return t*t*(3-2*t);};
-export function gait(distance:number) {
-  const phase = distance/strideLength;
-  const pose=sampleKeys(stride,phase%1);
-  if(Math.floor(phase)%2) [pose.front,pose.rear]=[pose.rear,pose.front];
-  const lag=(phase-.14)*Math.PI;
-  const reach=Math.cos(lag),up=Math.sin(lag);
-  pose.grip=[pose.grip[0]+.36*reach,pose.grip[1]-.14*up+.075*reach];
-  pose.palm=[pose.palm[0]-.42*reach,pose.palm[1]+.14*up-.05*reach];
-  pose.edge+=15*Math.sin(lag-.54);
-  return pose;
+const smooth=(x:number)=>{const t=clamp(x,0,1);return t*t*(3-2*t);};
+export const launchMs=glideKeys[3].at;
+export const coastEnd=glideKeys[5].at;
+
+// Small changes of drag in the air move the free hand, hem and silk.
+// The body follows one long, shallow arc, independent of the attack beat.
+export function glidePose(ms:number,lead=-1,study=false):Stance {
+  const k=sampleKeys(glideKeys,study?ms:Math.min(ms,launchMs));
+  if(ms<=0 || (study && ms>=glideKeys[glideKeys.length-1].at)) return k;
+  const air=smooth((ms-150)/180)*(study?1-smooth((ms-coastEnd+100)/210):1);
+  const wind=(ms-launchMs)*.0053;
+  const lift=air*Math.sin(wind);
+  k.pelvis[1]+=.012*lift;
+  k.front[0]+=.052*lift;
+  k.front[1]+=.024*air*Math.sin(wind+.7);
+  k.rear[1]+=.059*air*Math.sin(wind-.65);
+  k.palm[0]+=.041*lift;
+  k.palm[1]+=.06*air*Math.sin(wind-.3);
+  k.grip[1]+=.046*air*Math.cos(wind-.44);
+  k.flare+=3.6*lift;
+  k.silk+=.085*air*Math.sin(wind-1);
+  if(lead>0) [k.front,k.rear]=[k.rear,k.front];
+  return k;
 }
 
-export function footwork(distance:number,pace:number,start:number,_pivot:number,stop:number) {
-  const running=gait(distance);
-  const rest=sampleKeys(steps,stop<520 ? 33+stop/52 : 42);
-  let move=blend(rest,running,pace);
-  if(start<145) {
-    const crouch=sampleKeys(steps,6+4*clamp(start/104,0,1));
-    move=blend(move,crouch,smooth(start/34)*(1-smooth((start-48)/97)));
-  }
-
-  return move;
+export function settle(from:Stance,elapsed:number,lead:number) {
+  // Touch down with the leading foot before recovering to the upright pose.
+  const landing=glidePose(coastEnd+elapsed,lead,true);
+  const rest=blend(landing,steps[0],smooth((elapsed-200)/220));
+  return blend(from,rest,smooth(elapsed/128));
 }

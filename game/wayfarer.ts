@@ -4,8 +4,8 @@ import type { CourtyardBattle } from './battle.ts';
 import { clamp } from './field.ts';
 import type { Point } from './field.ts';
 import { heroPose } from './pose.ts';
-import { cutCloth } from './wayfarer-mesh.ts';
-import { footwork, rollMs, rollKeys, sampleKeys, steps } from './footwork.ts';
+import { bleedOf, cutCloth } from './wayfarer-mesh.ts';
+import { blend as blendPose, footwork, rollMs, rollMotion, sampleKeys, steps, strideLength } from './footwork.ts';
 import type { Stance } from './footwork.ts';
 
 const PI = Math.PI;
@@ -23,7 +23,7 @@ export const bindings = [
 
 export interface TrailSample {
   ms:number; knot:V; grip:V; tip:V; yaw:number; pressure:number;
-  waist:V; soles:V[]; sleeve:V; pivot:number; roll:number; pace:number;
+  origin:Point; waist:V; soles:V[]; sleeve:V; brim:V; back:V; pivot:number; roll:number; pace:number;
   contact?:V; tails:V[][];
 }
 
@@ -32,7 +32,9 @@ export interface TrailSample {
 function hinge(start:V, end:V, guide:V, half:number) {
   const delta=offset(end,start), d=Math.hypot(...delta);
   const normal=unit(cross(delta,cross(guide,delta)));
-  return add(mul(add(start,end),.5),mul(normal,Math.sqrt(Math.max(.0016,half*half-d*d*.25))));
+  // Smooth the last few degrees of extension instead of snapping locked.
+  const reach=half*half-d*d*.25;
+  return add(mul(add(start,end),.5),mul(normal,Math.sqrt(.0012+.5*(reach+Math.hypot(reach,.019)))));
 }
 
 // Two fixed-length chains, each pinned to the knot. Sample by elapsed time,
@@ -72,21 +74,30 @@ function scarf(now:TrailSample, history:TrailSample[], lift:number) {
 // hands behind a wide brim. Present the figure from 29° above the horizon
 // inside the 54° battlefield. Rotate about the feet, never the camera or the
 // stored samples. Project old blade and scarf anchors with their own origins.
+export const figureScale=.70;
+export function modelWash(parts:Part[]) {
+  const wash:Part[]=[];
+  for(const {mesh,transform} of parts) {
+    const wet=bleedOf(mesh);
+    if(wet) wash.push(part(wet,transform));
+  }
+  return wash;
+}
 export function presentation(player:Point, cameraYaw:number) {
   const q=product(turn(-25,cameraYaw/D),turn(0,-cameraYaw/D));
   const origin:V=[player.x,0,player.z];
-  const map=(v:V)=>add(origin,rotate(q,offset(v,origin)));
+  const map=(v:V)=>add(origin,mul(rotate(q,offset(v,origin)),figureScale));
   return {
     map,
     parts:(parts:Part[])=>parts.map(({mesh,transform:t})=>
-      part(mesh,{p:map(t.p),q:product(q,t.q),s:t.s})),
+      part(mesh,{p:map(t.p),q:product(q,t.q),s:mul(t.s,figureScale)})),
   };
 }
 
 interface Combat { arm:number; left:number; yaw:number; twist:number; lean:number; tilt:number; leg:number; lift:number }
 interface Motion {
   ms:number; origin:Point; yaw:number; look:number; roll:number; pivot:number; pace:number;
-  stance:Stance; pressure:number; weight:number; high:boolean; combat?:Combat; fallen?:boolean;
+  stride:number; stance:Stance; pressure:number; weight:number; high:number; combat?:Combat; fallen?:boolean;
 }
 
 export class Wayfarer {
@@ -107,6 +118,14 @@ export class Wayfarer {
   private rollAt=-Infinity;
   private moving=false;
   private combat?:Combat;
+  private recovery?:Stance;
+  private rollingFrom?:Stance;
+  private lastStance?:Stance;
+  private looking=0;
+  private readiness=0;
+  private raised=0;
+  private turnLean=0;
+  private rollHeading=0;
   readonly history:TrailSample[]=[];
 
   sample(b:CourtyardBattle, swipe?:Point) {
@@ -117,11 +136,14 @@ export class Wayfarer {
     const dt=Math.max(0,ms-this.stamp);
     const distance=Math.hypot(b.player.x-this.position.x,b.player.z-this.position.z);
     const reset=this.last!==b || ms<this.stamp || dt>160 || distance>2.1;
-    const target=bearing(m.facing), direction=bearing(b.heading);
+    const direction=bearing(b.heading);
+    const target=b.walking && !swipe && b.chargeAt===null && age>150 && !b.windup
+      ? direction : bearing(m.facing);
     if(reset) {
       this.history.length=0;
       this.combat=undefined;
-      this.distance=this.pace=0;
+      this.distance=this.pace=this.looking=this.readiness=this.turnLean=this.raised=0;
+      this.lastStance=this.rollingFrom=this.recovery=undefined;
       this.moving=false;
       this.heading=target;
       this.direction=direction;
@@ -139,14 +161,22 @@ export class Wayfarer {
     const held=attack && !contact && age<(a.hold??0);
     const blend=(tau:number)=>1-Math.exp(-dt/tau);
     const diff=shortest(target-this.heading);
-    if(rolling || contact) this.heading=target;
-    else if(!held) this.heading+=diff*blend(attack||high ? 26:58);
+    if(rolling && (reset || this.history[0]?.roll>=rollMs)) {
+      this.rollingFrom=reset?undefined:this.lastStance;
+      this.rollHeading=this.heading;
+    }
+    if(rolling) this.heading=elapsed>=55?target:
+      this.rollHeading+shortest(target-this.rollHeading)*ease(elapsed/55);
+    else if(!held) this.heading+=diff*blend(attack||high ? 23:68);
+    this.looking+=((rolling?0:clamp(diff,-1,1))-this.looking)*blend(38);
+    this.turnLean+=(this.looking-this.turnLean)*blend(72);
+    if(rolling) this.looking=this.turnLean=0;
     if(rolling || (elapsed===rollMs && !high && !attack)) {
       // Reset the leading leg at the push-off, including a skipped 240 ms frame.
       this.movedAt=this.pivotAt=-Infinity;
       this.moving=true;
       this.pace=1;
-      this.distance=1.215*1.47;
+      this.distance=strideLength*1.65;
     } else {
       if(this.moving && b.walking && Math.abs(shortest(direction-this.direction))>1.28 && !attack)
         this.pivotAt=ms;
@@ -154,29 +184,52 @@ export class Wayfarer {
         this.movedAt=ms;
         this.distance=0;
       }
-      if(!b.walking && this.moving) this.stoppedAt=ms;
+      if(!b.walking && this.moving) {
+        this.stoppedAt=ms;
+        this.recovery=this.lastStance;
+      }
       this.moving=b.walking;
       if(b.walking && !reset) this.distance+=distance;
       this.pace+=((b.walking?1:0)-this.pace)*blend(b.walking?36:52);
     }
     this.direction=direction;
     const pivot=ms-this.pivotAt;
-    const stance='roll' in m && m.roll ? m.roll : elapsed===rollMs && !high && !attack
-      ? rollKeys[7] : footwork(this.distance,this.pace,ms-this.movedAt,pivot,ms-this.stoppedAt);
+    let stance=footwork(this.distance,this.pace,ms-this.movedAt,pivot,ms-this.stoppedAt);
+    if(rolling) {
+      stance=sampleKeys(rollMotion,elapsed);
+      if(this.rollingFrom && elapsed<40) stance=blendPose(this.rollingFrom,stance,ease(elapsed/40));
+    } else if(elapsed<rollMs+84 && !attack && !high) {
+      const push=rollMotion[rollMotion.length-1];
+      // Continue in the landing revolution. Mixing 399° into 39° backwards
+      // would spin the torso an extra turn in the first running step.
+      stance=blendPose({...push,spine:push.spine-360,brim:push.brim-360,
+        front:[push.front[0],push.front[1],push.front[2]-360],
+        rear:[push.rear[0],push.rear[1],push.rear[2]-360]},stance,ease((elapsed-rollMs)/84));
+    } else if(!b.walking && this.recovery && ms-this.stoppedAt<130) {
+      stance=blendPose(this.recovery,stance,ease((ms-this.stoppedAt)/130));
+    }
+    this.lastStance=stance;
     const prep=b.windup;
-    const weight=rolling?0:high?1:Math.max(prep?.amount??0,
-      a && a.kind!=='roll'?1-ease((age-(a.hold??0)-100)/(a.kind==='shock'?370:165)):0);
+    const targetWeight=rolling?0:high?1:Math.max(prep?.amount??0,
+      a && a.kind!=='roll'?1-ease((age-(a.hold??0)-72)/(a.kind==='shock'?360:154)):0);
+    // Only the displayed limbs ease into a strike. The arc and the reaction
+    // still coincide with the simulation event on its first frame.
+    if(rolling) this.readiness=0;
+    else this.readiness+=(targetWeight-this.readiness)*blend(attack?19:34);
+    this.raised=rolling?0:this.raised+((high?1:0)-this.raised)*blend(high?39:30);
+    const weight=this.readiness<.003?0:this.readiness;
     if(this.combat && weight && !rolling) {
       for(const key of ['arm','left','yaw','twist','lean','tilt','lift','leg'] as const) {
         const old=this.combat[key];
-        m[key]=old+shortest(m[key]-old)*(held?0:contact?.97:blend(attack?16:35));
+        m[key]=old+shortest(m[key]-old)*(held?0:blend(attack?20:35));
       }
     }
     this.combat=weight?m:undefined;
     this.last=b; this.stamp=ms; this.lastPhase=b.phase; this.lastAction=a;
     this.position={...b.player};
-    this.lastParts=this.bind({ms,origin:b.player,yaw:this.heading,look:rolling?0:clamp(diff,-1,1),
-      roll:elapsed,pivot,pace:this.pace,stance,pressure,weight,high,combat:m,fallen:b.phase==='lost'});
+    this.lastParts=this.bind({ms,origin:b.player,yaw:this.heading,look:this.looking,
+      stride:this.distance/strideLength,
+      roll:elapsed,pivot,pace:this.pace,stance,pressure,weight,high:this.raised,combat:m,fallen:b.phase==='lost'});
     return this.lastParts;
   }
 
@@ -185,9 +238,9 @@ export class Wayfarer {
   study(ms:number, clip:'steps'|'roll') {
     if(ms<=(this.history[0]?.ms??-1)) this.history.length=0;
     const roll=clip==='roll', f=ms*24/1000;
-    const stance=roll?sampleKeys(rollKeys,ms):sampleKeys(steps,f);
+    const stance=roll?sampleKeys(rollMotion,ms):sampleKeys(steps,f);
     const yaw=roll?0:PI*ease((f-17)/7);
-    return this.bind({ms,origin:{x:0,z:0},yaw,look:0,stance,weight:0,high:false,pressure:0,
+    return this.bind({ms,origin:{x:0,z:0},yaw,look:0,stride:f/6,stance,weight:0,high:0,pressure:0,
       pivot:roll||f<17?Infinity:(f-17)*24,roll:roll?ms:Infinity,pace:roll?1:ease(f/10)*(1-ease((f-29)/8))});
   }
 
@@ -199,30 +252,36 @@ export class Wayfarer {
     const mix=(a:number,b:number)=>a+(b-a)*w;
     const tuck=ease((roll-30)/60)*(1-ease((roll-135)/35));
     const whirl=ease(pivot/60)*(1-ease((pivot-122)/175));
-    const breath=.014*Math.sin(ms*.004)*(1-pace);
+    const phase=frame.stride*PI;
+    const run=pace*(1-w)*ease((roll-rollMs)/96)*(1-whirl)*(1-ease((pivot-60)/35)*(1-ease((pivot-292)/94)));
+    const sway=run*Math.cos(phase-.34);
+    const breath=.031*Math.sin(ms*.004)*(1-pace);
     const y=frame.fallen?.34:mix(k.pelvis[1]+breath,.83+(m?.lift??0));
     const pitch=frame.fallen?-83:mix(k.spine,(m?.tilt??0)/D);
-    const twist=w*(m?.twist??0)/D+look*14+whirl*12;
-    const bank=w*(m?.lean??0)/D+look*9+9*tuck;
-    const waist=joint(base,[0,y,k.pelvis[0]]);
+    const twist=w*(m?.twist??0)/D+look*17+whirl*12+13*sway;
+    const bank=w*(m?.lean??0)/D+this.turnLean*15+9*tuck+5.6*run*Math.sin(phase);
+    const waist=joint(base,[.051*sway,y,k.pelvis[0]]);
     const torso=joint(waist,[0,0,0],turn(pitch,twist,bank));
     const socket=joint(torso,[0,.62,0]).p;
-    const brim=frame.fallen?-72:mix(k.brim,pitch*.46);
+    const brim=frame.fallen?-72:mix(k.brim,pitch*.46)+2.9*run*Math.sin(phase-.68)+breath*33;
     const head=pose(socket,joint(base,[0,0,0],turn(brim,look*24+twist*.28,bank*.5+11*tuck)).q);
     // Tuck the chin and tip the hat sideways on the shoulder. Its low edge
     // grazes the ground while the collar still follows the upper spine.
     if(tuck) {
       const up=offset(joint(head,[0,1,0]).p,head.p);
-      const rim=.9*Math.sqrt(Math.max(0,1-up[1]**2));
-      head.p=world(-.21*tuck,Math.max(socket[1],rim-.49*up[1]+.015),
+      // A forward roll presents the shallower axis of the elliptic brim.
+      // Use a smooth support curve as it rolls from the shoulder to the back.
+      const clearance=.76*Math.sqrt(Math.max(.02,1-up[1]**2))-.49*up[1]+.015;
+      const envelope=.5*(socket[1]+clearance+Math.hypot(socket[1]-clearance,.10));
+      head.p=world(-.21*tuck,socket[1]+(envelope-socket[1])*tuck,
         k.pelvis[0]+.61*Math.sin(pitch*D)+.12*tuck);
     }
     parts.push(part(mesh.coat,torso),part(mesh.mask,head),part(mesh.hat,joint(head,[0,.08*(1-tuck),0])));
     for(const s of [-1,1]) {
       const wrap=roll<=rollMs ? ease((roll-55)/60)*(1-ease((roll-140)/41)) : 0;
-      const flare=Math.max(5,k.flare)+wrap*72;
+      const flare=Math.max(5,k.flare)+wrap*72+11*run*Math.sin(phase-.96+s*.71)+s*6*Math.sin(ms*.005);
       parts.push(part(mesh.hem,joint(waist,[s*.14,.115,-.044],
-        turn(mix(flare,26+Math.abs(twist)*.23)+s*4,twist*.42+s*(13+61*whirl)-look*32,s*9),
+        turn(mix(flare,26+Math.abs(twist)*.23)+s*4,twist*.42+s*(13+61*whirl)-this.turnLean*36+sway*10,s*9),
         Math.min(1,y+.28)*(1-wrap*.28))));
     }
 
@@ -231,10 +290,11 @@ export class Wayfarer {
     for(const s of [-1,1]) {
       const main=s<0, foot=main?k.front:k.rear;
       const hip=joint(waist,[s*.143,0,0]).p;
-      const z=mix(foot[0],-s*(.15+.47*(m?.leg??0)));
-      const ankle=joint(base,[s*(.17+.104*w+.045*tuck)+.25*tuck,mix(foot[1],.095),z],
+      const plant=w*(1-pace*.47);
+      const z=foot[0]*(1-plant)-s*(.15+.47*(m?.leg??0))*plant;
+      const ankle=joint(base,[s*(.17+.104*w+.045*tuck)+.25*tuck,foot[1]*(1-plant)+.095*plant,z],
         turn(mix(foot[2],0),s*8,0));
-      const kneeDir=(roll<=rollMs ? k.spine*.92:0)*D;
+      const kneeDir=(roll<=rollMs ? k.spine*.92*ease(roll/74):0)*D;
       const pole=offset(world(s*.14,-Math.sin(kneeDir),Math.cos(kneeDir)),base.p);
       const knee=hinge(hip,ankle.p,pole,.428);
       soles.push(world(s*.17,0,z));
@@ -245,14 +305,15 @@ export class Wayfarer {
       const lean=main?-(m?.arm??0):-(m?.left??0);
       const angle=main ? -1.23+(m?.yaw??0) : .99+lean*.41;
       const reach=.28+clamp(lean,0,1.6)*.16;
-      const active=joint(torso,[s*.29+Math.sin(angle)*reach,.048+lean*(high?.48:.34),
-        reach*Math.cos(angle)+.1],turn(high?-48:13-24*lean,angle/D,0));
+      const wrist=(13-24*lean)*(1-high)-48*high;
+      const active=joint(torso,[s*.29+Math.sin(angle)*reach,.048+lean*(.34+.14*high),
+        reach*Math.cos(angle)+.1]);
       const side=s*(.25+.16*whirl+.16*tuck);
-      const swing=pace*ease((roll-200)/40);
+      const swing=pace*ease((roll-200)/40)*(1-whirl);
       const rest=world(side,frame.fallen?.18:Math.max(.08,target[1]-(main?0:.26*swing)),
-        target[0]+(main?-.08:.29)*swing);
+        target[0]+(main?-.045:.095)*swing);
       const hand=pose(add(rest,mul(offset(active.p,rest),w)),joint(base,[0,0,0],
-        turn(mix(k.edge,high?-48:13-24*lean),main?mix(-147-23*pace,angle/D+twist):0)).q);
+        turn(mix(k.edge,wrist),main?mix(-147-18*pace+12*sway,angle/D+twist):0)).q);
       const elbow=hinge(shoulder,hand.p,offset(world(s*.47,-.62,-.49),base.p),.36);
       parts.push(part(mesh.sleeve,between(shoulder,elbow)),part(mesh.cuff,between(elbow,hand.p)),
         part(main?mesh.fist:mesh.palm,hand));
@@ -265,7 +326,8 @@ export class Wayfarer {
     const prev=this.history[0];
     const stamp=roll>=200 && roll<=rollMs && (!prev || prev.roll<200)
       || pivot>=288 && pivot<410 && (!prev || prev.pivot<288);
-    const now:TrailSample={ms,knot,grip,tip,waist:waist.p,soles,sleeve,pressure,pace,roll,pivot,
+    const now:TrailSample={ms,origin:{...origin},knot,grip,tip,waist:waist.p,soles,sleeve,pressure,pace,roll,pivot,
+      brim:joint(head,[0,.56,0]).p,back:joint(torso,[0,.41,-.19]).p,
       yaw:yaw+twist*D*.68,contact:stamp?soles[0]:undefined,tails:[]};
     if(prev?.ms===ms) this.history.shift();
     this.history.unshift(now);

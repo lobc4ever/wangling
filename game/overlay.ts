@@ -1,4 +1,5 @@
 import { brush, spatter } from './brush.ts';
+import { wetStroke, soak, tint } from './wash.ts';
 import { CRESCENT_DEGREES, markHeight, warningsFor } from './battle.ts';
 import type { Effect, Enemy, Warning } from './battle.ts';
 import { CARDS, linked, ORDERS, PAIRS } from './cards.ts';
@@ -68,18 +69,29 @@ function impact(p: Painting, run: CourtyardRun, e: Effect) {
   for (const [i, h] of e.contacts.entries()) {
     const q = run.camera.project(h.pos, Math.min(1.35, markHeight(h.kind) * 0.47));
     const size = (heavy ? 17 : 11) * (1 - t);
-    const spark = h.blocked ? '#aadaf1' : heavy ? bronze : ivory;
+    const spark = h.blocked ? '#aadaf1' : '#fffff7';
     const dir = Math.atan2(h.away.z, h.away.x) + run.camera.yaw;
     const at = (a: number,r: number) => ({x:q.x+Math.cos(a)*r, y:q.y+Math.sin(a)*r});
     if (!run.reducedEffects && i < 8) {
-      spatter(p,q,dir,t,h.id,heavy ? 52:34);
-      const mark=[at(dir-1.26,size*1.45),q,at(dir+1.88,size*1.6)];
-      brush(p,mark,size*0.42,deep,spark);
+      if(i<4) {
+        soak(p,q,heavy?21:14,t,h.id,.91);
+        const cross=Array.from({length:12},(_,k)=>at(dir-1.04+(k-6)*.016,(k-5)*size*.43));
+        wetStroke(p,cross,heavy?5.9:3.9,t,h.id,.95);
+      }
+      spatter(p,q,dir,t,h.id,heavy ? 36:23,tint('#0b1115',.89*(1-t)));
     }
-    const cut = [at(dir-1.15,size*0.85),at(dir+1.99,size*1.27)];
-    p.path(cut,deep,Math.max(0.6,size*0.54));
-    p.path(cut,spark,Math.max(0.4,size*0.28));
-    p.path([at(dir,size*0.7),at(dir+Math.PI,size*0.7)],ivory,1.8*(1-t));
+    const cut = [at(dir-1.15,size*1.4),at(dir+1.99,size*1.58)];
+    if(run.reducedEffects || !p.polygon) {
+      p.path(cut,deep,Math.max(.6,size*.32));
+      p.path(cut,spark,Math.max(.4,size*.14));
+    } else {
+      const a=dir-1.15, r=size*.113;
+      const flash=[at(a,-2.22*size),at(dir+.4,r),at(a,1.77*size),at(dir+.4,-r)];
+      p.polygon(flash,tint(spark,1-t));
+      p.polygon([at(a,-size*1.6),at(dir+.51,r*.49),at(dir+.42,size*.83),
+        at(dir+.37,-r*.4)],tint(spark,(1-t)**2*.83));
+      p.path([at(a+.05,-size*1.77),at(a+.01,size*.85)],tint(spark,(1-t)*.92),.6);
+    }
     if (h.blocked) p.path([at(0,8),at(1.57,8),at(3.14,8),at(4.71,8)],ivory,1.8,true);
   }
 }
@@ -92,9 +104,9 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
   if (e.contacts && t >= 1) return;
   const heavy = (e.hold ?? 0) >= 45;
   const line = (points: ScreenPoint[], width: number, hue = ivory) => {
-    const w = Math.max(0.25,width * (1 - t));
-    p.path(points, solid ? '#0d2224eb' : '#20322f88', w * 1.7);
-    p.path(points, hue, w * 0.65);
+    const w = Math.max(0.2,width * (1 - t));
+    p.path(points, tint('#111923',(solid?.82:.42)*(1-t)),w*1.14);
+    p.path(points,tint(hue,.94*(1-t)),w*.52);
   };
   if (e.kind === 'fracture' || e.kind === 'blade') {
     const along = { x: Math.cos(e.angle), z: Math.sin(e.angle) };
@@ -103,7 +115,7 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
     const edge = (origin: Point, sign: number) => run.camera.project(add(origin, side, sign*(e.amount ?? 0)),0.05);
     for(const sign of [-1,1]) {
       const trace=Array.from({length:11},(_,i)=>edge(add(e.pos,along,e.radius*i/10),sign*(1-i*0.037)));
-      brush(p,trace,(solid?9:3)*(1-t),'#0e2424ed',ivory);
+      wetStroke(p,trace,solid?10:3.1,t,sign*6,solid?1:.46);
     }
     line([edge(e.pos,-1),edge(tip,-1),edge(tip,1),edge(e.pos,1)],solid ? 2 : 1.15);
     return;
@@ -114,20 +126,28 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
     const start = e.angle + (reverse ? 0.5 : -0.5) * sweep;
     const points = arc(run,e.pos,e.radius,start,(reverse ? -1 : 1)*sweep);
     // Complete hit boundary at contact. Erase the trailing end, never grow into range.
-    const tail = Math.min(22, Math.floor(23*t));
+    // The keyline retains the measured collision arc. The ink flows inward
+    // and loses its edge before the finer drops disappear.
+    const tail = Math.min(22, Math.floor(23*t*t));
     const shown = points.slice(tail);
-    // Keep the measured outer arc clean. Lay the split bristles inside the hit sector.
-    line(shown,solid ? heavy ? 2.6:1.7:0.96,heavy ? bronze:ivory);
-    if (shown.length>2) {
-      const width=(solid ? heavy ? 14 : e.kind==='auto' ? 7 : 12 : 2.4)*(1-t);
+    line(shown,solid ? heavy ? 2.05:1.26:.72,'#fffef8');
+    if(shown.length>2) {
+      const width=solid ? heavy ? 14.2 : e.kind==='auto' ? 7.1 : 13.2 : 2.4;
       const center=run.camera.project(e.pos,0.045);
       const belly=shown.map((q,i)=>{
-        const w=width*(0.04+0.88*Math.sin(i*Math.PI/(shown.length-1)));
+        const u=i/(shown.length-1);
+        const w=width*(.054+(.92+.71*t)*Math.sin(Math.PI*u)**.72*(1.36-.83*u));
         const k=w/(Math.hypot(q.x-center.x,q.y-center.y)||1);
         return {x:q.x+(center.x-q.x)*k,y:q.y+(center.y-q.y)*k};
       });
-      brush(p,belly,width,solid?'#0d1c1ef5':'#1b2d2e8c',heavy?bronze:ivory,e.beat);
+      wetStroke(p,belly,width,t,e.beat??4,solid?1.1:.52);
       if(solid) {
+        const point=belly[Math.floor(belly.length*.4)];
+        soak(p,point,width*1.13,t,2,.64,.83);
+        // A fine light stroke crosses the dark arc on impact, then
+        // separates into a few short broken bristles.
+        const streak=belly.slice(1,-1);
+        brush(p,streak,width*.18*(1-t),tint('#fefdf8',.94*(1-t)),tint('#afb9bb',.66*(1-t)),3);
         // Residual beads break away from the stroke along its tangent.
         for(let i=3;i<shown.length-1;i+=4) {
           const q=shown[i], r=shown[i+1];
@@ -148,28 +168,32 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
   }
   if (e.kind === 'execute' && e.from) {
     const from=e.from;
-    brush(p,Array.from({length:12},(_,i)=>run.camera.project({
+    wetStroke(p,Array.from({length:12},(_,i)=>run.camera.project({
       x:from.x+(e.pos.x-from.x)*i/11,z:from.z+(e.pos.z-from.z)*i/11},0.52+0.46*Math.sin(i*0.29))),
-      11*(1-t),'#111f20',bronze);
-    line([run.camera.project(from,0.55),run.camera.project(e.pos,0.55)],3,bronze);
+      11,t,9);
+    line([run.camera.project(from,0.55),run.camera.project(e.pos,0.55)],2,'#fafbf7');
     const q = run.camera.project(e.pos,0.9);
     for (const k of [-1,1]) line([{x:q.x-22*k,y:q.y+16},{x:q.x+24*k,y:q.y-22}],4);
     return;
   }
   if (e.kind === 'roll') return; // The rig now draws this below the actor.
   if (e.contacts) {
-    line(arc(run,e.pos,e.radius),solid ? heavy ? 5.4 : 3.5 : 1.1, heavy ? bronze : ivory);
+    line(arc(run,e.pos,e.radius),solid ? heavy ? 2.1 : 1.55 : .78,'#fffef8');
+    if(solid && e.kind!=='echo'){
+      const q=run.camera.project(e.pos);
+      soak(p,q,Math.min(98,e.radius*17),t,5,.95,.8);
+    }
     if (solid && e.kind !== 'echo') {
       const lobes=e.kind==='shock'?5:3;
       for(let k=0;k<lobes;k++) {
         const a=(k/lobes+t*0.12)*Math.PI*2;
         const curl=arc(run,e.pos,e.radius*(0.87-0.07*(k%2)),a,Math.PI*2.13/lobes);
-        brush(p,curl,(heavy?14:8)*(1-t),'#102225ee',k%2?ivory:bronze,k);
+        wetStroke(p,curl,heavy?15:10,t,k,.95);
         spatter(p,curl[19],a+run.camera.yaw+1.4,t,k,34);
       }
       const radius = e.radius * (0.6 + t*0.4);
-      p.path(arc(run,e.pos,radius),'#213c39a8',5*(1-t),true);
-      p.path(arc(run,e.pos,radius*0.96),ivory,2*(1-t),true);
+      p.path(arc(run,e.pos,radius),tint('#19252b',.43*(1-t)),2.7*(1-t),true);
+      p.path(arc(run,e.pos,radius*.96),tint('#fffefa',.71*(1-t)),1.1*(1-t),true);
     }
     return;
   }

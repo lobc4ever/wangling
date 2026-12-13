@@ -53,39 +53,92 @@ export function blend(a:Stance,b:Stance,u:number):Stance {
     mix(a.edge,b.edge),mix(a.flare,b.flare),mix(a.silk,b.silk));
 }
 
+// Monotone cubic Hermite interpolation on non-uniform times. Tangents are
+// shared at a mark; the feet cannot overshoot a support or dip underground.
+function slope(l:number,r:number) {
+  return l*r>0?2*l*r/(l+r):0;
+}
 export function sampleKeys(keys:Stance[],time:number) {
   const end=keys.findIndex(k=>k.at>=time);
   if(end<0) return {...keys[keys.length-1]};
   if(!end) return {...keys[0]};
-  const a=keys[end-1], b=keys[end], u=(time-a.at)/(b.at-a.at);
-  const stance=blend(a,b,u*(0.36+0.64*u*(3-2*u)));
-  stance.at=time;
-  return stance;
+  const a=keys[end-1],b=keys[end];
+  const p=keys[end-2]??(keys===stride?prevStep:a);
+  const c=keys[end+1]??(keys===stride?nextStep:b);
+  const span=b.at-a.at,u=(time-a.at)/span;
+  const spline=(pick:(k:Stance)=>number)=>{
+    const x=pick(a),y=pick(b),m=(y-x)/span;
+    const enter=slope((x-pick(p))/(a.at-p.at||1),m);
+    const leave=slope(m,(pick(c)-y)/(c.at-b.at||1));
+    return x+(y-x)*u*u*(3-2*u)+span*u*(1-u)*((1-u)*enter-u*leave);
+  };
+  const pair=(k:'pelvis'|'grip'|'palm'|'front'|'rear'):Pair=>[spline(v=>v[k][0]),spline(v=>v[k][1])];
+  return key(time,pair('pelvis'),spline(v=>v.spine),spline(v=>v.brim),
+    [...pair('front'),spline(v=>v.front[2])],[...pair('rear'),spline(v=>v.rear[2])],
+    pair('grip'),pair('palm'),spline(v=>v.edge),spline(v=>v.flare),spline(v=>v.silk));
 }
 
-// Grounded phase follows the distance travelled. The rear foot leaves before
-// the other foot reaches, with a brief flight phase between the two contacts.
-const stride=[
-  {...steps[4],at:0},
-  {...steps[2],at:.29,front:[-.18,.095,0] as Foot, rear:[-.26,.47,58] as Foot},
-  {...steps[2],at:.47,front:[-.62,.17,23] as Foot,rear:[.39,.41,36] as Foot},
-  {...steps[3],at:.72,front:steps[3].rear,rear:steps[3].front},
-  {...steps[4],at:1,front:steps[4].rear,rear:steps[4].front},
+// Keep all storyboard marks. Articulate the load, push, tuck and landing
+// between them; in particular the brim follows the shoulder by a few ms.
+export const rollMotion=[
+  rollKeys[0],
+  key(20,[-.20,.70],72,30,[.22,.095,0],[-.97,.18,28],[-.43,.89],[.69,.093],7,44,.91),
+  rollKeys[1],
+  key(54,[-.29,1.05],118,64,[-.27,.39,49],[-1.04,.77,125],[-.53,.89],[.50,.08],-1,10,1.29),
+  rollKeys[2],
+  key(88,[-.13,1.09],142,94,[-.56,1.42,126],[-.91,1.31,143],[-.45,.69],[.45,.14],-2,-1,1.66),
+  rollKeys[3],
+  key(120,[.11,.73],202,181,[.32,1.54,191],[-.04,1.48,176],[-.78,.66],[.37,.51],-9,12,1.84),
+  rollKeys[4],
+  key(151,[.04,.37],293,301,[.89,.60,283],[.54,.44,294],[-.96,.69],[.13,.82],1,6,1.04),
+  rollKeys[5],
+  key(183,[-.18,.35],364,349,[.400,.11,354],[.091,.095,360],[-.65,.84],[.63,.9],17,12,.61),
+  rollKeys[6],
+  key(220,[-.016,.59],393,365,[.37,.178,373],[-.43,.101,372],[-.49,1.02],[.84,1.13],13,31,1.04),
+  rollKeys[7],
 ];
+
+// Alternate stance and passing feet. Each foot has a grounded interval,
+// push-off, folded recovery and extension. Shoulder swing lags hip rotation.
+export const strideLength=1.02;
+const stride=[
+  {...steps[4],at:0,front:[.51,.095,0] as Foot,rear:[-.53,.22,26] as Foot},
+  key(.14,[.01,.62],36,10,[.32,.095,0],[-.51,.36,54],[-.45,1.02],[.86,1.06],18,41,1.01),
+  key(.31,[.018,.7],40,10,[.08,.095,0],[-.21,.52,64],[-.42,1.12],[.85,1.20],15,47,.89),
+  key(.47,[0,.77],39,9,[-.18,.095,0],[.18,.56,50],[-.43,1.20],[.88,1.32],12,53,.78),
+  key(.59,[0,.86],42,9,[-.38,.151,21],[.49,.56,18],[-.39,1.32],[.89,1.38],7,61,.81),
+  key(.73,[0,.93],44,9,[-.63,.31,47],[.72,.44,-13],[-.35,1.38],[.89,1.38],4,66,.85),
+  key(.88,[0,.78],39,10,[-.68,.32,40],[.68,.18,-9],[-.37,1.18],[.87,1.22],9,58,1.03),
+  {...steps[4],at:1,front:[-.53,.22,26] as Foot,rear:[.51,.095,0] as Foot},
+];
+function exchange(k:Stance,offset:number) {
+  return {...k,at:k.at+offset,front:k.rear,rear:k.front};
+}
+const prevStep=exchange(stride[stride.length-2],-1),nextStep=exchange(stride[1],1);
+const smooth=(n:number)=>{const t=clamp(n,0,1); return t*t*(3-2*t);};
 export function gait(distance:number) {
-  const phase = distance/1.215;
+  const phase = distance/strideLength;
   const pose=sampleKeys(stride,phase%1);
   if(Math.floor(phase)%2) [pose.front,pose.rear]=[pose.rear,pose.front];
+  const lag=(phase-.14)*Math.PI;
+  const reach=Math.cos(lag),up=Math.sin(lag);
+  pose.grip=[pose.grip[0]+.36*reach,pose.grip[1]-.14*up+.075*reach];
+  pose.palm=[pose.palm[0]-.42*reach,pose.palm[1]+.14*up-.05*reach];
+  pose.edge+=15*Math.sin(lag-.54);
   return pose;
 }
 
-export function footwork(distance:number, pace:number, start:number, pivot:number, stop:number) {
-  const running = gait(distance);
-  if(start<80) return sampleKeys(steps,6+4*clamp(start/80,0,1));
-  if(pivot<410) {
-    const motion=sampleKeys(steps,17+pivot/24);
-    return blend(motion,running,clamp((pivot-305)/105,0,1));
-  }
+export function footwork(distance:number,pace:number,start:number,pivot:number,stop:number) {
+  const running=gait(distance);
   const rest=sampleKeys(steps,stop<520 ? 33+stop/52 : 42);
-  return blend(rest,running,pace);
+  let move=blend(rest,running,pace);
+  if(start<145) {
+    const crouch=sampleKeys(steps,6+4*clamp(start/104,0,1));
+    move=blend(move,crouch,smooth(start/34)*(1-smooth((start-48)/97)));
+  }
+  if(pivot<410){
+    const turn=sampleKeys(steps,17+pivot/24);
+    move=blend(move,turn,smooth(pivot/72)*(1-smooth((pivot-288)/122))*pace);
+  }
+  return move;
 }

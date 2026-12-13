@@ -6,7 +6,7 @@ const {outputFiles}=await build({
   entryPoints:['preview/src/main.ts'],tsconfig:'tsconfig.json',bundle:true,format:'iife',write:false,target:'es2022',
   minify:true,legalComments:'inline',
 });
-const html=await readFile('preview/index.html','utf8');
+const html=(await readFile('preview/index.html','utf8')).replaceAll('\r','');
 const license=await readFile('node_modules/three/LICENSE','utf8');
 const code=outputFiles[0].text.replace(/<\/script/gi,'<\\/script');
 const page=html.replace('<script type="module" src="/src/main.ts"></script>',()=>

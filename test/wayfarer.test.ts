@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CourtyardRun } from '../game/controls.ts';
-import { Wayfarer, bindings, links, presentation } from '../game/wayfarer.ts';
-import { rollKeys, steps } from '../game/footwork.ts';
+import { Wayfarer, bindings, links, presentation, modelWash, figureScale } from '../game/wayfarer.ts';
+import { gait, rollKeys, rollMotion, sampleKeys, steps, strideLength } from '../game/footwork.ts';
+import { soak, wetStroke } from '../game/wash.ts';
 import { trailingInk } from '../game/brush.ts';
 import { add, length, delta } from '../game/field.ts';
 
 const eps=1e-6;
 const near=(a:number,b:number)=>assert.ok(Math.abs(a-b)<eps,a+' vs '+b);
-test('SJ-08: twelve keyed stances, blank face, three flat dyes and two independent chains',()=>{
+test('SJ-08: twelve keyed stances, blank face, washed pigments and two independent chains',()=>{
   const actor=new Wayfarer();
   const marks=[0,6,10,13,17,20,23,27,29,33,37,42];
   assert.deepEqual(steps.map(k=>k.at),marks);
@@ -33,13 +34,24 @@ test('SJ-08: twelve keyed stances, blank face, three flat dyes and two independe
     const tones=new Set<string>();
     for(const [index,{mesh}] of parts.entries()){
       for(let j=0;j<mesh.colors.length;j+=4) {
-        const dye=mesh.colors.slice(j,j+4).join('');
-        tones.add(dye);
-        if(dye==='1001') assert.equal(index,0);
-        if(index===1) assert.equal(dye,'0001');
+        const [r,g,b,a]=mesh.colors.slice(j,j+4);
+        assert.equal(a,1);
+        assert.ok([r,g,b].every(c=>c>=0&&c<=1));
+        if(r>g*2) assert.equal(index,0);
+        else assert.ok(Math.abs(r-b)<.05);
+        if(index===1) assert.ok(b<.014);
+        tones.add(r.toFixed(3));
       }
     }
-    assert.deepEqual([...tones].sort(),['0001','1001','1111']);
+    assert.ok(tones.size>100);
+    const layer=modelWash(parts);
+    assert.equal(layer.length,8);
+    for(const {mesh,transform} of layer){
+      assert.ok(parts.some(part=>part.transform===transform));
+      const alpha=mesh.colors.filter((v,i)=>i%4===3);
+      assert.ok(Math.min(...alpha)===0 && Math.max(...alpha)>.25 && Math.max(...alpha)<1);
+      assert.ok(mesh.indices.every(i=>i>=0&&i<alpha.length));
+    }
     const x=parts[2].mesh.positions.filter((_,i)=>i%3===0);
     const ratio=(Math.max(...x)-Math.min(...x))/2.49;
     assert.ok(ratio>.72 && ratio<.8);
@@ -99,8 +111,8 @@ test('a live double tap travels 3 m in 240 ms then runs, no duplicate landing on
     }
     const colors=new Set<string>();
     trailingInk({polygon(_,c){colors.add(c);},rect(_,c){colors.add(c);},path(){},text(){}},r,h.history);
-    assert.ok(colors.has('#ff0000'));
-    assert.ok([...colors].every(c=>['#ff0000','#000000','#ffffff'].includes(c)));
+    assert.ok(colors.has('#cc1717'));
+    assert.ok([...colors].filter(c=>c.startsWith('#17202a')&&c.length===9).length>6);
     assert.equal(JSON.stringify(r.snapshot()),snapshot);
   }
   assert.equal(contacts,1);
@@ -122,6 +134,81 @@ test('reduced effects keep both pieces of silk while turn and foot marks are sup
   }
   const colors=new Set<string>();
   trailingInk({polygon(_,c){colors.add(c);},rect(_,c){colors.add(c);},path(){},text(){}},r,h.history);
-  assert.deepEqual([...colors],['#ff0000']);
+  assert.deepEqual([...colors],['#cc1717']);
   assert.ok(h.history[0].pivot<250);
+});
+
+test('display size and all attachment distances scale around the same stationary foot origin',()=>{
+  const r=new CourtyardRun(),h=new Wayfarer();r.restart();
+  const origin=r.battle.player, parts=h.sample(r.battle);
+  near(figureScale,.70);
+  for(let i=0;i<8;i++) {
+    const p=presentation(origin,i*Math.PI/4);
+    assert.deepEqual(p.map([origin.x,0,origin.z]),[origin.x,0,origin.z]);
+    const dist=([x,y,z]:number[])=>Math.hypot(x-origin.x,y,z-origin.z);
+    p.parts(parts).forEach(({transform},j)=>{
+      near(dist(transform.p),figureScale*dist(parts[j].transform.p));
+      transform.s.forEach((k,n)=>near(k,parts[j].transform.s[n]*figureScale));
+    });
+  }
+});
+
+test('spline and breakdowns retain contacts, alternate wrists and carry velocity across a stride',()=>{
+  assert.equal(rollMotion.length,15);
+  for(const k of rollKeys){
+    const pose=sampleKeys(rollMotion,k.at);
+    near(pose.spine,k.spine);
+    near(pose.brim,k.brim);
+    near(pose.front[1],k.front[1]);
+  }
+  for(let i=0;i<=240;i++){
+    const p=sampleKeys(rollMotion,i);
+    assert.ok(p.front[1]>=.095-eps&&p.rear[1]>=.095-eps&&p.palm[1]>=.08-eps);
+  }
+  const a=gait(0),b=gait(strideLength);
+  assert.ok(a.grip[0]-b.grip[0]>.55&&a.palm[0]-b.palm[0]<-.55);
+  for(const part of ['front','rear','grip','palm'] as const){
+    const dx=1e-5,at=(offset:number)=>gait(strideLength+offset)[part][0];
+    assert.ok(Math.abs((at(-dx)+at(dx)-2*at(0))/dx)<.002);
+  }
+});
+
+test('running, pivot and live roll avoid a single-frame reset of the moving joints',()=>{
+  const r=new CourtyardRun(),actor=new Wayfarer();
+  r.restart();
+  let prev:number[][]=[],vel:number[][]=[],peak=0;
+  for(let t=0;t<=1800;t+=10){
+    if(t)r.update(10);
+    if([10,430,840,1160,1260].includes(t)){
+      const p={x:t===430?59:301,y:367};
+      r.press(1,p);r.release(1,p);
+    }
+    const b=r.battle,parts=actor.sample(b);
+    const joints=[1,7,14,10,17,6,13,9,16].map(i=>{
+      const [x,y,z]=parts[i].transform.p;
+      return [x-b.player.x,y,z-b.player.z];
+    });
+    const d=joints.map((q,i)=>q.map((x,j)=>x-(prev[i]?.[j]??x)));
+    if(t>=20) for(const [i,v] of d.entries())
+      peak=Math.max(peak,Math.hypot(...v.map((x,j)=>x-vel[i][j])));
+    prev=joints;vel=d;
+  }
+  assert.ok(peak<.55, String(peak));
+});
+
+test('wet stroke spreads and fades deterministically, leaving no afterimage past expiry',()=>{
+  const sample=(age:number)=>{
+    let area=0,total=0;
+    const p={text(){},rect(){},path(){},polygon(pts:{x:number,y:number}[],c:string){
+      for(const v of pts)area=Math.max(area,Math.abs(v.y));
+      total+=Number.parseInt(c.slice(-2),16);
+    }};
+    wetStroke(p,[{x:0,y:0},{x:10,y:0},{x:20,y:0},{x:30,y:0}],10,age,7);
+    soak(p,{x:12,y:0},12,age,4);
+    return {area,total};
+  };
+  const a=sample(0),b=sample(.55);
+  assert.deepEqual(b,sample(.55));
+  assert.ok(b.area>a.area&&b.total<a.total);
+  assert.deepEqual(sample(1),{area:0,total:0});
 });

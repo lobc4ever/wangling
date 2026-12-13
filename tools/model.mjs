@@ -7,7 +7,8 @@ import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
 import {Wayfarer,bindings,links} from '../game/wayfarer.ts';
-import {rollKeys,steps} from '../game/footwork.ts';
+import {rollMotion,steps} from '../game/footwork.ts';
+import {bleedOf} from '../game/wayfarer-mesh.ts';
 
 globalThis.FileReader ??= class {
   async readAsArrayBuffer(blob) {
@@ -69,7 +70,7 @@ const parts=pose(new Wayfarer(),'steps',0);
 const position=[],color=[],joint=[],weight=[],indices=[];
 function vertex(b,v,c) {
   position.push(...new T.Vector3().fromArray(v).applyMatrix4(b.matrixWorld).toArray());
-  color.push(...c);
+  color.push(c[0],c[1],c[2],c[3]??1);
   joint.push(bones.indexOf(b),0,0,0);
   weight.push(1,0,0,0);
 }
@@ -87,22 +88,39 @@ for(const [side,chain] of scarves.entries()) {
     const base=position.length/3;
     for(let j=0;j<8;j++){
       const a=Math.PI*j/4;
-      vertex(chain[i],[r*Math.cos(a),0,r*.67*Math.sin(a)],[1,0,0]);
+      vertex(chain[i],[r*Math.cos(a),0,r*.67*Math.sin(a)],[.76-.27*u,.006,.008]);
       const p=base+j,q=base+(j+1)%8;
       if(i) indices.push(p-8,p,q,q,q-8,p-8);
     }
   }
 }
-const geo=new T.BufferGeometry();
-geo.setAttribute('position',new T.Float32BufferAttribute(position,3));
-geo.setAttribute('color',new T.Float32BufferAttribute(color,3));
-geo.setAttribute('skinIndex',new T.Uint16BufferAttribute(joint,4));
-geo.setAttribute('skinWeight',new T.Float32BufferAttribute(weight,4));
-geo.setIndex(indices);
-const actor=new T.SkinnedMesh(geo,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}));
-actor.name='SJ08';
-actor.bind(new T.Skeleton(bones));
-scene.add(actor);
+const skeleton=new T.Skeleton(bones);
+let triangles=0;
+function attach(name,transparent) {
+  const geo=new T.BufferGeometry();
+  geo.setAttribute('position',new T.Float32BufferAttribute(position,3));
+  geo.setAttribute('color',new T.Float32BufferAttribute(color,4));
+  geo.setAttribute('skinIndex',new T.Uint16BufferAttribute(joint,4));
+  geo.setAttribute('skinWeight',new T.Float32BufferAttribute(weight,4));
+  geo.setIndex(indices);
+  const actor=new T.SkinnedMesh(geo,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,
+    transparent,depthWrite:!transparent}));
+  actor.name=name;
+  actor.bind(skeleton);
+  scene.add(actor);
+  triangles+=indices.length/3;
+  position.length=color.length=joint.length=weight.length=indices.length=0;
+}
+attach('SJ08',false);
+for(const [i,part] of parts.entries()) {
+  const mesh=bleedOf(part.mesh);
+  if(!mesh) continue;
+  const base=position.length/3;
+  for(let j=0;j<mesh.positions.length/3;j++)
+    vertex(skin[i],mesh.positions.slice(j*3,j*3+3),mesh.colors.slice(j*4,j*4+4));
+  indices.push(...mesh.indices.map(index=>index+base));
+}
+attach('SJ08_wash',true);
 function bake(clip,times) {
   const rig=new Wayfarer();
   const motion=bones.map(()=>({p:[],q:[],s:[]}));
@@ -129,7 +147,7 @@ function bake(clip,times) {
 }
 const animations=[
   bake('steps',Array.from({length:97},(_,i)=>i*1000/48)),
-  bake('roll',Array.from({length:49},(_,i)=>i*5)),
+  bake('roll',[...new Set([...Array.from({length:49},(_,i)=>i*5),...rollMotion.map(k=>k.at)])].sort((a,b)=>a-b)),
 ];
 pose(new Wayfarer(),'steps',0);
 const glb=await new GLTFExporter().parseAsync(scene,{binary:true,animations,trs:true});
@@ -138,6 +156,10 @@ const glb=await new GLTFExporter().parseAsync(scene,{binary:true,animations,trs:
 const loaded=await new GLTFLoader().parseAsync(glb,'');
 const model=loaded.scene.getObjectByName('SJ08');
 assert.equal(model.skeleton.bones.length,bones.length);
+const tint=loaded.scene.getObjectByName('SJ08_wash');
+assert.equal(tint.material.transparent,true);
+assert.equal(tint.geometry.attributes.color.itemSize,4);
+assert.equal(tint.skeleton.bones[0],model.skeleton.bones[0]);
 assert.equal(loaded.animations.length,2);
 const mixer=new T.AnimationMixer(loaded.scene);
 for(const [i,clip] of loaded.animations.entries()) {
@@ -148,7 +170,7 @@ for(const [i,clip] of loaded.animations.entries()) {
   action.clampWhenFinished=true;
   action.play();
   const expected=new Wayfarer();
-  const times=i?rollKeys.map(k=>k.at):steps.map(k=>k.at*1000/24);
+  const times=i?rollMotion.map(k=>k.at):steps.map(k=>k.at*1000/24);
   for(const ms of times){
     mixer.setTime(ms/1000);
     loaded.scene.updateMatrixWorld(true);
@@ -166,10 +188,11 @@ await writeFile('dist/Wayfarer-SJ08.glb',Buffer.from(glb));
 const {outputFiles}=await build({entryPoints:['tools/inspect.mjs'],tsconfig:'tsconfig.json',bundle:true,
   format:'iife',write:false,target:'es2022',minify:true,legalComments:'inline'});
 const license=await readFile('node_modules/three/LICENSE','utf8');
-const page=(await readFile('tools/inspect.html','utf8'))
+const page=(await readFile('tools/inspect.html','utf8')).replaceAll('\r','')
+  .replace('{{count}}',triangles.toLocaleString('en-US'))
   .replace('application/octet-stream">',()=> 'application/octet-stream">'+Buffer.from(glb).toString('base64'))
   .replace('<script id="app"></script>',()=> '<!-- Three.js\n'+license+' -->\n<script>'+
     outputFiles[0].text.replace(/<\/script/gi,'<\\/script')+'</script>');
 await writeFile('dist/SJ08.html',page);
-console.log('Wayfarer-SJ08.glb',glb.byteLength,'bytes',bones.length,'bones',indices.length/3,
+console.log('Wayfarer-SJ08.glb',glb.byteLength,'bytes',bones.length,'bones',triangles,
   'triangles',loaded.animations.map(x=>[x.name,x.duration]));

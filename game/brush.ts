@@ -2,7 +2,8 @@ import type { Painting } from './overlay.ts';
 import type { CourtyardRun } from './controls.ts';
 import type { ScreenPoint as XY } from './field.ts';
 import type { TrailSample } from './wayfarer.ts';
-import { presentation } from './wayfarer.ts';
+import { figureScale, presentation } from './wayfarer.ts';
+import { soak, wetStroke, tint } from './wash.ts';
 import { clamp } from './field.ts';
 import type { V } from '../enemy-atlas/assets/Atlas/Ink.ts';
 
@@ -58,20 +59,35 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
   const proj=([x,h,z]:number[])=>run.camera.project({x,z},h);
   const view=presentation(run.battle.player,run.camera.yaw);
   const attached=(v:V)=>proj(view.map(v));
-  const sampleAt=(s:TrailSample,v:V)=>proj(presentation({x:s.waist[0],z:s.waist[2]},run.camera.yaw).map(v));
+  const sampleAt=(s:TrailSample,v:V)=>proj(presentation(s.origin,run.camera.yaw).map(v));
   const reduced=run.reducedEffects, ms=now.ms;
   // The scarf uses a camera-facing width on each projected 3D chain. Keep the
   // tips intact in reduced mode. Paint movement underneath the red cloth.
-  const black='#000000', white='#ffffff', red='#ff0000';
+  const black='#101622ca', white='#f4f5f0b0', red='#cc1717';
   if(!reduced) {
-    const {roll,pivot,yaw,pace,waist}=now;
+    const {roll,pivot,yaw,pace,origin}=now;
     const rolling=roll<240;
-    const point=(back:number,side:number,h:number)=>proj([
-      waist[0]-Math.sin(yaw)*back+Math.cos(yaw)*side,h,
-      waist[2]-Math.cos(yaw)*back-Math.sin(yaw)*side]);
+    const point=(back:number,side:number,h:number)=>attached([
+      origin.x-Math.sin(yaw)*back+Math.cos(yaw)*side,h,
+      origin.z-Math.cos(yaw)*back-Math.sin(yaw)*side]);
+    // Let the light edge of the figure wick into the ground. The dark
+    // centre stays on the depth-tested mesh; wisps follow the previous back.
+    const old=history.find(h=>ms-h.ms>=104)??history[history.length-1];
+    const waist=attached(now.waist), shoulder=attached(now.back);
+    const tail=mix(point(.89,.08,.23),sampleAt(old,old.back),.5*pace);
+    const brim=attached(now.brim);
+    soak(p,brim,14,.61,1.8,1.12,.62);
+    soak(p,waist,12,.53,4,1.1,.9);
+    wetStroke(p,[brim,shoulder,waist,tail,point(1.25,.19,.14)],8.5,.28,3,.67);
+    if(pace>.15) {
+      const wisp=[shoulder,mix(waist,tail,.37),tail,point(1.32,-.16,.4),point(1.91,.16,.15)];
+      wetStroke(p,wisp,6.8,.38,1.66,.87*pace);
+    }
     const stroke=(n:number,curve:(u:number)=>XY,width:number,seed=0)=>{
       const pts=Array.from({length:n+1},(_,i)=>curve(i/n));
-      brush(p,pts,width,black,white,seed);
+      width*=figureScale;
+      if(width>=1.6) wetStroke(p,pts,width*1.45,.22,seed,.87);
+      else brush(p,pts,width,black,white,seed);
       if(width<2.5) return;
       // Short broken hairlines sit outside the belly; stagger both ends.
       for(const s of [-1,1]){
@@ -106,7 +122,7 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
         const mark=Math.floor(ms/45)*45-t*45;
         const s=history.find(h=>h.ms<=mark);
         if(!s || s.pace<.2 || s.roll<200) continue;
-        const q=proj(s.soles.reduce((a,b)=>
+        const q=sampleAt(s,s.soles.reduce((a,b)=>
           (a[0]-b[0])*Math.sin(s.yaw)+(a[2]-b[2])*Math.cos(s.yaw)<0?a:b));
         const life=(ms-mark)/285;
         const r=(1-life)*1.05;
@@ -140,16 +156,18 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
     }
     for(const s of history) {
       if(!s.contact || ms-s.ms>=210) continue;
-      const foot=proj(s.contact), back=proj([s.contact[0]-Math.sin(s.yaw),0,s.contact[2]-Math.cos(s.yaw)]);
+      const foot=sampleAt(s,s.contact), back=sampleAt(s,[s.contact[0]-Math.sin(s.yaw),0,s.contact[2]-Math.cos(s.yaw)]);
       const t=(ms-s.ms)/210;
-      spatter(p,foot,Math.atan2(back.y-foot.y,back.x-foot.x),.16+.84*t,9,29,black);
+      soak(p,foot,9,t,1,1.18,.43);
+      spatter(p,foot,Math.atan2(back.y-foot.y,back.x-foot.x),.16+.84*t,9,18,black);
       stroke(8,u=>mix(foot,back,u),2.8*(1-t));
     }
   }
   for(const [side,chain] of now.tails.entries()) {
     const line=chain.map(attached);
-    const width=side?2.12:3.38;
-    brush(p,line,width,red,red,side*3);
+    const width=(side?2.12:3.38)*figureScale;
+    if(!reduced) brush(p,line,width*1.55,'#ad161437','#b3372622',side);
+    brush(p,line,width,red,reduced?red:'#ed332c',side*3);
     if(!reduced) {
       const end=line.slice(-8).map((v,i)=>off(v,norm(line[i+6],line[i+7]),(7-i)*width*.16));
       brush(p,end,.39,red,red);
@@ -167,7 +185,7 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
     const energy=Math.max(prev.pressure,sample.pressure);
     if(energy>0 && Math.hypot(a.x-b.x,a.y-b.y)>0.25) {
       const inner=(s:TrailSample)=>mix(sampleAt(s,s.grip),sampleAt(s,s.tip),0.35+u*0.56);
-      p.polygon?.([a,b,inner(sample),inner(prev)],black);
+      p.polygon?.([a,b,inner(sample),inner(prev)],tint('#19212a',.47*energy*(1-u)));
     }
     trace.push(b);
   }
@@ -177,7 +195,7 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
       smooth.push(mix(trace[i-1],trace[i],0.68),mix(trace[i],trace[i+1],0.32));
     }
     const flying=now.pressure>0 || run.battle.chargeAt!==null;
-    if(flying) brush(p,smooth,3.5,black,white);
+    if(flying) wetStroke(p,smooth,3.85,.12,4);
   }
   if(now.pressure>0.2 || run.battle.chargeAt!==null) {
     const a=Math.atan2(tip.y-grip.y,tip.x-grip.x);

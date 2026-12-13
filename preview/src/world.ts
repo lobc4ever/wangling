@@ -5,6 +5,7 @@ import { ELEVATION, HEIGHT, METRE, WIDTH } from '../../game/field.ts';
 import type { Point } from '../../game/field.ts';
 import { modelWash, presentation, Wayfarer } from '../../game/wayfarer.ts';
 import { trailingInk } from '../../game/brush.ts';
+import { Wake,stamps } from '../../game/wake.ts';
 import { InkParticles } from '../../game/ink-particles.ts';
 import { groundArt, sheet } from '../../game/terrain.ts';
 import { landscape } from '../../game/scenery.ts';
@@ -132,7 +133,16 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
   let visibleGround = '';
   const hero = new Wayfarer(), player = new T.Group(), bloom=new T.Group();
   const particles = new InkParticles();
-  scene.add(player,bloom);
+  const wake=new Wake(), band=new T.BufferGeometry();
+  const xyz=new T.BufferAttribute(wake.positions,3).setUsage(T.DynamicDrawUsage);
+  const rgba=new T.BufferAttribute(wake.colors,4).setUsage(T.DynamicDrawUsage);
+  const order=new T.BufferAttribute(wake.indices16,1).setUsage(T.DynamicDrawUsage);
+  band.setAttribute('position',xyz);band.setAttribute('color',rgba);band.setIndex(order);
+  const shade=new T.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,side:T.DoubleSide});
+  shade.forceSinglePass=true;
+  const ribbon=new T.Mesh(band,shade);
+  ribbon.frustumCulled=false;ribbon.renderOrder=-1;
+  scene.add(player,bloom,ribbon);
   const enemies = new Map<number, Unit>();
   const pool = new Map<EnemyKind, Unit[]>();
   const actors = new Map<AtlasEnemy, ReturnType<typeof carve>>();
@@ -206,8 +216,9 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       camera.lookAt(focus.x, 0, focus.z);
       const view=presentation(b.player,run.camera.yaw);
       const body=view.parts(hero.sample(b,run.swipe,run.camera.yaw));
-      drawParts(player,body);
-      drawParts(bloom,modelWash(body).concat(view.parts(hero.plumes)));
+      const front=view.front(body);
+      drawParts(player,front);
+      drawParts(bloom,run.reducedEffects||run.ink!=='high'?[]:modelWash(front));
       const cast = castOnScreen(b,run.reducedEffects);
       const visible = new Set(cast.map(item=>item.enemy.id));
 
@@ -253,6 +264,13 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
         text() {},
       };
       landscape(paint,run);
+      stamps(paint,run);
+      wake.update(run);
+      ribbon.visible=wake.indices.length>0;
+      if(ribbon.visible) {
+        band.setDrawRange(0,wake.indices.length);
+        xyz.needsUpdate=rgba.needsUpdate=order.needsUpdate=true;
+      }
       particles.update(run,body,hero.history[0]);
       particles.paint(paint,run.camera);
       trailingInk(paint,run,hero.history);

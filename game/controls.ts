@@ -57,6 +57,7 @@ export class CourtyardRun {
   private completedScore = 0;
   leftHanded = false;
   reducedEffects = false;
+  ink:'off'|'mid'|'high'='high';
   private stageIndex = 0;
 
   private readonly onResult?: (result: BattleResult) => void;

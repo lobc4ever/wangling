@@ -139,14 +139,14 @@ export class InkParticles {
   }
 
   private land(frame:TrailSample,camera:FollowCamera) {
-    if(!frame.contact || this.lastLanding===frame.ms) return;
-    this.lastLanding=frame.ms;
+    if(!frame.contact || frame.contactAt===undefined || frame.contactAt<=this.lastLanding)return;
+    this.lastLanding=frame.contactAt;
     const rnd=randomStream(frame.ms);
     const [x,,z]=presentation(frame.origin,camera.yaw).map(frame.contact);
     for(let i=0;i<5;i++) {
       const a=frame.yaw+Math.PI+(rnd()-.5)*3.6;
       const speed=2+5.8*rnd();
-      this.launch('landing',frame.ms,x,.04,z,Math.sin(a)*speed,
+      this.launch('landing',frame.contactAt,x,.04,z,Math.sin(a)*speed,
         .9+2.4*rnd(),Math.cos(a)*speed,.66+1.22*rnd(),rnd());
     }
   }
@@ -185,7 +185,7 @@ export class InkParticles {
   update(run:CourtyardRun,parts:Part[],frame:TrailSample) {
     const b=run.battle, ms=b.ms,dt=ms-this.stamp;
     const reset=this.owner!==b || dt<0 || dt>160;
-    if(reset || run.reducedEffects) {
+    if(reset || run.reducedEffects || run.ink!=='high') {
       this.pool.length=0;
       this.cursor=0;
       this.prev=[];
@@ -193,7 +193,7 @@ export class InkParticles {
       if(reset) this.emitted=new WeakSet();
     }
     const camera=run.camera;
-    if(!run.reducedEffects) {
+    if(!run.reducedEffects && run.ink==='high') {
       const points=joints.map((joint,i)=>contour(parts[joint],i));
       // The view correction pivots the actor around the feet. Never treat a
       // camera cut as a swing or rotate a drop that is already in flight.
@@ -204,7 +204,7 @@ export class InkParticles {
     for(const e of b.effects) {
       if(this.emitted.has(e)) continue;
       this.emitted.add(e);
-      if(!run.reducedEffects && ms-e.at<=160) this.attack(e);
+      if(!run.reducedEffects && run.ink==='high' && ms-e.at<=160) this.attack(e);
     }
     this.yaw=camera.yaw;
     this.stamp=ms;

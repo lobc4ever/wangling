@@ -71,11 +71,14 @@ function impact(p: Painting, run: CourtyardRun, e: Effect) {
   const heavy = (e.hold ?? 0) >= 45;
   for (const [i, h] of e.contacts.entries()) {
     const q = run.camera.project(h.pos, Math.min(1.35, markHeight(h.kind) * 0.47));
-    const size = (heavy ? 17 : 11) * (1 - t);
+    const hub=run.camera.project(run.battle.player);
+    const near=Math.hypot(q.x-hub.x,q.y-hub.y+13)<25;
+    const crowded=run.battle.enemies.length>=16;
+    const size = (heavy ? 17 : 11) * (1 - t) * (near?.28:crowded?.54:1);
     const spark = h.blocked ? '#aadaf1' : '#fffff7';
     const dir = Math.atan2(h.away.z, h.away.x) + run.camera.yaw;
     const at = (a: number,r: number) => ({x:q.x+Math.cos(a)*r, y:q.y+Math.sin(a)*r});
-    if (!run.reducedEffects && i < 8) {
+    if (!near && !run.reducedEffects && run.ink!=='off' && i < 8) {
       if(i<4) {
         soak(p,q,heavy?21:14,t,h.id,.91);
         const cross=Array.from({length:12},(_,k)=>at(dir-1.04+(k-6)*.016,(k-5)*size*.43));
@@ -84,7 +87,7 @@ function impact(p: Painting, run: CourtyardRun, e: Effect) {
       spatter(p,q,dir,t,h.id,heavy ? 36:23,tint('#0b1115',.89*(1-t)));
     }
     const cut = [at(dir-1.15,size*1.4),at(dir+1.99,size*1.58)];
-    if(run.reducedEffects || !p.polygon) {
+    if(near || run.ink==='off' || run.reducedEffects || !p.polygon) {
       p.path(cut,deep,Math.max(.6,size*.32));
       p.path(cut,spark,Math.max(.4,size*.14));
     } else {
@@ -132,7 +135,7 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
     const {start,sweep}=sweepArc(e);
     const cut=t*t*.76;
     const width=solid?(heavy?14.2:e.kind==='auto'?7.6:13.8):4.2;
-    scroll(p,run,e.pos,e.radius,start,sweep,width,t,e.beat??4,solid?1.12:.55);
+    if(run.ink!=='off' && !run.reducedEffects)scroll(p,run,e.pos,e.radius,start,sweep,width,t,e.beat??4,solid?1.12:.55);
     // The complete keyline remains on the collision boundary at contact.
     contactEdge(arc(run,e.pos,e.radius,start+sweep*cut,sweep*(1-cut)));
     return;
@@ -251,7 +254,7 @@ function field(p: Painting, run: CourtyardRun) {
     }
   }
 
-  for (const e of battle.effects) if (!run.reducedEffects || e.kind === 'hit' || e.kind === 'dodge') effect(p, run, e);
+  for (const e of battle.effects) if ((!run.reducedEffects && run.ink!=='off') || e.kind === 'auto' || e.kind === 'crescent' || e.kind === 'hit' || e.kind === 'dodge') effect(p, run, e);
   for (const e of battle.effects) impact(p,run,e);
   for (const enemy of battle.enemies) {
     if (isTwin(enemy.kind) && enemy.warning) {
@@ -347,7 +350,7 @@ function hud(p: Painting, run: CourtyardRun) {
     seconds(CHAIN_MS - (b.ms - b.score.lastKill)) + '秒' : '目标 ' + time(b.targetMs);
   p.text(chainText, 330, 103, 12, PALE, 'right');
 
-  const skills = [['翻滚', 'roll'], ['弦月', 'crescent'], ['蓄斩', 'charge']] as const;
+  const skills = [['闪身', 'roll'], ['弦月', 'crescent'], ['蓄斩', 'charge']] as const;
   p.rect({ x: 14, y: 527, w: 332, h: 34 }, '#112725ed', 6);
   skills.forEach(([label, move], i) => {
     const x = 25 + i * 109;
@@ -441,7 +444,7 @@ function modal(p: Painting, run: CourtyardRun) {
 
   const lines: [string, string][] = [];
   if (b.phase === 'ready') {
-    lines.push(['点地', '奔跑连斩'], ['划动', '弦月斩'], ['同处双点', '翻滚'], ['按住再松', '蓄力斩']);
+    lines.push(['点地', '奔跑连斩'], ['划动', '弦月斩'], ['同处双点', '闪身'], ['按住再松', '蓄力斩']);
     p.text('斩印亮起可斩杀，怒满可发动震域', WIDTH / 2, 422, 12, INK, 'center');
   } else if (b.phase === 'paused') {
     lines.push(['已战', time(b.ms)], ['击破', b.kills + ' / ' + b.arrivals.length], ['得分', String(run.total)]);

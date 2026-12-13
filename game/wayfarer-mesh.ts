@@ -1,291 +1,228 @@
 import { Ink } from '../enemy-atlas/assets/Atlas/Ink.ts';
 import type { V } from '../enemy-atlas/assets/Atlas/Ink.ts';
 
-const tau = Math.PI * 2;
-
-// Linear vertex pigments. Tie the grain to the surface so the wash cannot
-// shimmer when a character turns. The mask stays dark and featureless.
-function paint(mesh: Ink, colour: 'black' | 'white' | 'red', draw: () => void,
-  depth=.064) {
-  const start = mesh.colors.length;
-  draw();
-  for (let i = start; i < mesh.colors.length; i += 4) {
-    const n=i*3/4, x=mesh.positions[n],y=mesh.positions[n+1],z=mesh.positions[n+2];
-    const grain=.5+.27*Math.sin(17*x+4*y-7*z)+.14*Math.cos(27*z-8*x+y)+.09*Math.sin(46*x+73*z);
-    const ink=.003+depth*grain**2;
-    const dye=colour==='white'?.61+.33*grain:colour==='red'?.53+.30*grain:ink;
-    mesh.colors[i]=dye;
-    mesh.colors[i+1]=colour==='red'?.006:dye*1.022;
-    mesh.colors[i+2]=colour==='red'?.008:dye*1.045;
+// Metres, +Z forward. The crown and the straw canopy are separate landmarks.
+export const body = { crown: 1.80, chin: 1.56, collar: 1.51, shoulder: 1.465,
+  pelvis: .936, ankle: .082, leg: .437, upper: .316, lower: .281 };
+export const tie:V=[.035,.576,-.138];
+export const point:V=[0,0,1.085];
+const tau=Math.PI*2;
+const layers=new WeakMap<Ink,Ink>();
+export const bleedOf=(m:Ink)=>layers.get(m);
+const grain=(x:number)=>.5+.5*Math.sin(137.7*x+2*Math.sin(x*37.6));
+function pigment(m:Ink,p:V,k:number,alpha=1,red=false) {
+  m.positions.push(...p);
+  if(red) m.colors.push(k,.006*k,.013*k,alpha);
+  else m.colors.push(k*.952,k*.99,k,alpha);
+  return m.positions.length/3-1;
+}
+function join(m:Ink,j:number,w:number) {
+  m.indices.push(j-w-1,j-w,j,j,j-1,j-w-1);
+}
+function ribbon(m:Ink,steps:number,path:(u:number,v:number)=>V,tone:number,red=false,alpha=1) {
+  for(let i=0;i<=steps;i++) for(let j=0;j<=2;j++){
+    const u=i/steps, k=pigment(m,path(u,j-1),tone*(.81+.17*grain(u)+.02*j),
+      alpha===1?1:alpha*(j===1?1:0),red);
+    if(i && j)join(m,k,3);
   }
 }
-
-// Translucent fibres form a separate, depth-tested surface. These belong
-// to the model (and to the exported skin), even when trail effects are off.
-const bleeds=new WeakMap<Ink,Ink>();
-export function bleedOf(mesh:Ink){return bleeds.get(mesh);}
-function fibre(surface:Ink,count:number,curve:(t:number,s:number)=>V,density:number,
-  tone:number,at:(t:number)=>number=t=>Math.sin(Math.PI*t)**.56) {
-  const side=[-1,-.45,0,.45,1];
-  const base=surface.positions.length/3;
-  for(let i=0;i<=count;i++) {
-    const t=i/count;
-    for(let j=0;j<side.length;j++){
-      const s=side[j], p=curve(t,s);
-      const d=density*at(t)*(1-Math.abs(s))**1.65;
-      const v=tone*(1+.18*Math.sin(i*2.7+s));
-      surface.positions.push(...p);
-      surface.colors.push(v,v*1.04,v*1.09,d);
-      const k=base+5*i+j;
-      if(i && j) surface.indices.push(k-6,k-5,k,k,k-1,k-6);
-    }
+type Section=[y:number,x:number,z:number,offsetZ?:number,offsetX?:number];
+function cloth(m:Ink,rows:Section[],tone:number,n=24,fold=.045,red=false) {
+  for(const [r,[y,w,d,z=0,x=0]] of rows.entries())for(let j=0;j<=n;j++){
+    const a=(j%n)*tau/n, pleat=Math.sin(9*a+y*3)+.44*Math.cos(5*a-y*4);
+    const size=1+fold*pleat, dye=.68-.31*Math.sin(a)+.22*Math.cos(2*a)+.24*pleat;
+    const k=pigment(m,[x+Math.sin(a)*w*size,y,z+Math.cos(a)*d*size],
+      tone*Math.max(.14,Math.min(1.46,dye*(.82+.27*grain(a+y)))),1,red);
+    if(r && j)join(m,k,n+1);
   }
 }
-function shadeCloth(mesh:Ink,kind:'hem'|'coat'){
-  const surface=new Ink();
-  bleeds.set(mesh,surface);
-  if(kind==='hem'){
-    for(let j=0;j<5;j++){
-      const x=.19*Math.sin(j*1.49), fall=.59+.24*Math.cos(j*1.74);
-      fibre(surface,16,(u,s)=>{
-        const r=Math.sin(Math.PI*u)**.68;
-        const edge=s*r*(.26+.033*Math.cos(13*u+4*j)+.016*Math.sin(32*u));
-        return [x*(1+.63*u)+edge*.75,-fall*Math.sin(u*2.1)+edge,
-          -.04-(1.23+.27*Math.sin(j*2.22))*u+.09*Math.sin(6*u+j)+.08*s];
-      },.6-j*.052,.025+j*.021);
-    }
-    return;
-  }
-  for(let j=0;j<7;j++){
-    const a=tau*j/7;
-    fibre(surface,10,(t,s)=>{
-      const spread=.75+.24*Math.sin(3*t+j)+.09*Math.cos(14*t-j);
-      const r=.29*(.97+s*.84*spread+.18*(1-t));
-      return [Math.cos(a+.58*t)*r,t*.86-.28,Math.sin(a+.58*t)*r-.24*t*t];
-    },.42,.046+.052*(j%3));
-  }
+function haze(m:Ink) {
+  const wet=new Ink(); layers.set(m,wet);return wet;
 }
-
-// The core is narrow and softens into the next link. Offset veils continue
-// past the joint. They follow both length and girth of the animated limb.
-function limbInk(core:Ink,upper:boolean,leg:boolean) {
-  const wet=new Ink();
-  bleeds.set(core,wet);
-  const r=upper?(leg?.145:.164):(leg?.107:.098);
-  const profile=(t:number)=>r*(.67+.32*Math.sin(Math.PI*Math.min(1,t+.1))-.21*t);
-  paint(core,'black',()=>{
-    const rings:Parameters<Ink['loft']>[0]=[];
-    for(let i=0;i<=10;i++) {
-      const t=i/10, cap=i===0 || i===10?.04:i===1||i===9?.79:1;
-      const width=profile(t)*cap*(upper?.89:.76);
-      rings.push([-.17+1.34*t,width,width*.94,.017*Math.sin(4*t),-.017*Math.sin(3*t)]);
+function canopy() {
+  const m=new Ink(), wet=haze(m);
+  // Broken reed binding, brush bloom and a dry crescent. All grain travels
+  // with the local dome. Three tears eat into both sides of the brim.
+  const edge=(a:number)=>.512+.006*Math.sin(a*23)+.005*Math.cos(a*31)-
+    .073*Math.max(0,1-Math.abs(a-1.09)*14)-.044*Math.max(0,1-Math.abs(a-4.32)*22)-
+    .039*Math.max(0,1-Math.abs(a-4.61)*27);
+  const surface=(a:number,u:number,h=0):V=>{
+    const r=u*(.512+(edge(a)-.512)*u**5);
+    return [Math.sin(a)*r,.396-.191*u**.84+.022*u*u*Math.sin(2*a+.6)+.007*u*Math.cos(5*a)+h,Math.cos(a)*r*.96-.02];
+  };
+  const N=144;
+  for(let i=0;i<=18;i++)for(let j=0;j<=N;j++) {
+    const a=tau*(j%N)/N, u=i/18, rain=grain(a*3.3+u*.34);
+    const wash=.52*Math.cos(a+.83)+.85*u+.22*rain+.065*Math.sin(9*a+u*6);
+    const ink=wash>1.08?.011:wash>.92?.055+.11*rain:wash>.78?.28+.33*rain:.73+.23*rain;
+    const k=pigment(m,surface(a,u),i===18?.007:ink*(j%6===0?.82:1));
+    if(i&&j)join(m,k,N+1);
+  }
+  for(let j=0;j<N;j++){
+    const a=tau*j/N,b=tau*(j+1)/N;
+    m.tri(surface(a,1,-.012),surface(b,1,-.012),[0,.36,-.02],9);
+    m.quad(surface(a,1),surface(b,1),surface(b,1,-.013),surface(a,1,-.013),7);
+    if(j%3===0) {
+      const end=.62+.36*grain(j),start=.07+.4*grain(j*.7);
+      ribbon(m,9,(u,v)=>surface(a+.006*v+.016*Math.sin(3*u),start+(end-start)*u,.003),
+        j%2?.047:.79);
     }
-    core.loft(rings,0,16);
-  },.028);
-  // Asymmetric washes and dry filaments. The cross section fades on both
-  // edges so an elbow or knee never gets an opaque cuff as it folds.
-  for(let j=0;j<11;j++) {
-    const a=tau*j/11+(upper?0:.37);
-    const start=-.19-.14*Math.cos(2.4*j);
-    const length=1.54+.18*Math.cos(4.21*j);
-    fibre(wet,15,(t,s)=>{
-      const y=start+length*t;
-      const w=profile(Math.min(1,Math.max(0,y)));
-      const drift=.19*Math.sin(5*t+j*1.37)+.13*Math.sin(t*11+j*2);
-      const angle=a+.42*t+.22*s;
-      const reach=w*(.78+drift+s*1.27+(upper?.35:0)*t);
-      return [reach*Math.cos(angle),y,reach*Math.sin(angle)-.055*t*t];
-    },.64-.15*(j%3),.018+.019*(j%4),t=>Math.sin(Math.PI*t)**.81*(1.31-.46*t));
   }
-  for(let j=0;j<5;j++) {
-    const a=tau*j/5+.21;
-    fibre(wet,11,(t,s)=>{
-      const w=r*(.74+.48*Math.sin(t*2.87+j*.83)+.22*s);
-      return [Math.cos(a+.64*t)*w,-.05+1.38*t,Math.sin(a+.64*t)*w-.07*t];
-    },.48,.019);
+  for(const [a,l,u,w,t] of [[.42,2.5,.91,.038,.965],[3.24,1.64,.82,.034,.017],
+    [3.59,1.23,.75,.011,.033],[4.86,1.1,.92,.024,.64],[2.84,1.22,.95,.01,.063]]) {
+    ribbon(m,53,(s,v)=>surface(a+s*l,u+.027*Math.sin(5*s)+v*w*Math.sin(Math.PI*s),.005),t);
   }
-}
-
-// Dilute the rear calf into a bundle of wet, tapering strokes. The bundle
-// is a mesh, visible from either side even when screen effects are reduced.
-export function glideWash() {
-  const wet=new Ink();
-  for(let j=0;j<17;j++){
-    const a=j*2.4, thin=j>=12;
-    const length=1.78+.32*Math.cos(a*1.72)+(thin?.37:0);
-    fibre(wet,24,(u,s)=>{
-      const breadth=Math.sin(Math.PI*u)**.69;
-      const t=length*u;
-      const fan=((thin?.27:.14)*Math.cos(a)+s*(thin?.038:.22))*breadth;
-      const bend=.105*Math.sin(4.8*t+a)*u;
-      return [(.12*Math.sin(a)+.18*s)*breadth+.21*u*u,
-        -.44*Math.sin(t*1.34)-.095*Math.sin(4.5*t)+fan+bend,-t];
-    },thin?.69:.20,.035+.023*(j%4),u=>Math.sin(Math.PI*u)**.62*(1.38-1.16*u));
-  }
-  return wet;
-}
-
-function crown() {
-  const m = new Ink();
-  // Upright neck socket to brim = .57 m, diameter 1.84 m at 2.49 m tall.
-  const point = (a: number, r: number, lift = 0): V => [
-    0.92 * r * Math.sin(a), 0.49 + 0.41 * (1-r) + lift, 0.76 * r * Math.cos(a),
-  ];
-  const rim = (a: number) => 1 + 0.012*Math.sin(7*a) + 0.009*Math.cos(19*a);
-  paint(m, 'black', () => {
-    for (let i=0; i<80; i++) {
-      const a = tau*i/80, b = tau*(i+1)/80;
-      const u = rim(a), v = rim(b);
-      m.tri([0,0.56,0], point(a,u,-0.032), point(b,v,-0.032), 0);
-      m.quad(point(a,u,-0.032),point(b,v,-0.032),point(b,v),point(a,u),0);
-      m.quad(point(a,u),point(b,v),point(b,0.89),point(a,0.89),0);
-    }
-  });
-  paint(m, 'white', () => {
-    const edge = (a: number) => rim(a) - 0.039 - 0.017*Math.sin(11*a);
-    for (let i=0; i<80; i++) {
-      const a = tau*i/80, b = tau*(i+1)/80;
-      m.tri(point(0,0,0.006),point(a,edge(a),0.006),point(b,edge(b),0.006),255);
-    }
-  });
-  // A broad, dry crescent laid onto the actual conical surface. Staggered fine
-  // strokes break the outside contour and leave tapering channels of paper.
-  paint(m, 'black', () => {
-    const stroke = (from: number, to: number, inside: number, outside: number, bias: number) => {
-      const edge = (i: number, sign: number) => {
-        const t = i/36, a = from + (to-from)*t;
-        const w = Math.sin(t*Math.PI)**0.76;
-        const r = outside + (inside-outside)*w*(1 + 0.065*Math.sin(19*a))*(sign ? 1 : 0)
-          + bias*(t-0.5) + 0.008*Math.sin(23*a);
-        return point(a,r,0.016);
-      };
-      for (let i=0; i<36; i++)
-        m.quad(edge(i,0),edge(i+1,0),edge(i+1,1),edge(i,1),0);
-    };
-    stroke(1.32,4.76,0.52,0.96,-0.04);
-    stroke(1.4,2.82,0.59,0.63,0.33);
-    stroke(2.6,3.78,0.41,0.47,-0.34);
-    stroke(1.04,2.77,0.69,0.95,0.17);
-    stroke(3.13,4.76,0.49,0.81,-0.27);
-    stroke(1.65,3.22,0.21,0.82,-0.44);
-    stroke(2.45,3.5,0.15,0.81,-0.67);
-    stroke(3.04,4.36,0.25,0.79,-0.28);
-    stroke(1.08,2.26,0.87,0.98,-0.09);
-    stroke(3.9,5.09,0.9,1.03,-0.15);
-    stroke(2.95,4.03,1.009,1.055,-0.06);
-    stroke(4.15,4.57,1.025,1.044,-0.02);
-    stroke(-0.7,0.11,0.95,1.06,0.08);
-    stroke(0.38,0.86,0.96,1.025,-0.12);
-    stroke(1.88,3.10,0.14,0.43,0.19);
-    stroke(3.25,4.50,0.29,0.61,-0.53);
-    stroke(3.11,4.94,0.57,0.96,-0.45);
-    m.stroke([[-0.155,0.85,0.012],[-0.025,0.887,0.034],[0.11,0.84,0.107],[0.19,0.814,0.14]],
-      [0.001,0.068,0.044,0.001],0);
-    m.stroke([[-0.16,0.846,0.055],[0.018,0.88,0.105],[0.128,0.83,0.152]],[0.001,0.028,0.001],0);
-  });
-  const damp=new Ink();
-  bleeds.set(m,damp);
-  // Radial bloom on the ragged rim, with a dark-to-clear feathering.
-  fibre(damp,96,(t,s)=>{
-    const a=t*tau;
-    const reach=.16+.06*Math.sin(6*a)+.039*Math.sin(21*a+.9)+.018*Math.cos(35*a);
-    return point(a,rim(a)-.025+s*reach,.005);
-  },.56,.032,()=>1);
-  for(let j=0;j<8;j++) {
-    fibre(damp,24,(t,s)=>{
-      const a=1.0+2.98*t+j*.17;
-      const r=.25+.084*j+.18*Math.sin(a*1.8+j*.53)+s*(.29+.05*Math.cos(a*11));
-      return point(a,Math.max(.01,r),.026+j*.001);
-    },.36,.025+.039*j);
-  }
+  for(let j=0;j<7;j++) ribbon(wet,32,(u,v)=>surface(3.5+u*1.95,
+    .95+.07*grain(j+u*.3)+v*.09*Math.sin(u*Math.PI),.006),.026,false,.26);
+  cloth(m,[[.357,.108,.108,-.02],[.402,.057,.057,-.02],[.403,0,0,-.02]],.043);
+  cloth(m,[[.367,.099,.099,-.02],[.381,.081,.081,-.02]],.5,28,.03,true);
   return m;
 }
-
-export function cutCloth() {
-  const hat = crown(), mask = new Ink(), coat = new Ink(), hem = new Ink();
-  const sleeve = new Ink(), cuff = new Ink(), fist = new Ink(), palm = new Ink();
-  const thigh = new Ink(), shin = new Ink(), foot = new Ink(), edge = new Ink();
-
-  paint(mask,'black',()=>mask.oval([0,0.29,0],0.337,0.35,0.326,0,24),.009);
-  paint(coat,'black',()=>coat.loft([[-0.21,0.39,0.27],[0,0.312,0.218],[0.16,0.252,0.18],
-    [0.46,0.34,0.235],[0.54,0.3,0.19],[0.62,0.165,0.14]],0));
-  paint(coat,'white',()=>{
-    for (const s of [-1,1]) {
-      coat.stroke([[s*0.195,0.548,s*0.172],[s*0.095,0.438,s*0.227],
-        [-s*0.07,0.26,s*0.197],[-s*0.24,0.086,s*0.125]],[0.046,0.045,0.029,0.001],255);
-      coat.tri([s*0.12,0.42,s*0.231],[-s*0.086,0.22,s*0.206],[s*0.046,0.36,s*0.21],255);
-      coat.stroke([[s*.12,.53,s*.21],[s*.274,.37,s*.125],[s*.274,.21,-s*.045],[s*.24,.08,-s*.16]],
-        [.018,.036,.026,.001],255);
+function jacket(){
+  const m=new Ink(),wet=haze(m);
+  cloth(m,[[-.105,.13,.108],[.008,.185,.129],[.131,.134,.102],[.221,.141,.104],
+    [.34,.181,.131,.012],[.437,.201,.123],[.493,.219,.104,-.016],[.552,.14,.097],[.59,.079,.074]],.074,40,.059);
+  // Folded travelling coat. The two lapels cross at different heights.
+  for(const s of [-1,1]) {
+    const lapel=(u:number,v:number):V=>[s*(.102-.208*u)+v*.033*(1-.42*u),
+      .555-u*(s<0?.389:.258),.11+.049*Math.sin(u*3.21)+(s<0?.009:0)];
+    ribbon(m,22,lapel,s<0?.39:.19);
+    ribbon(m,24,(u,v)=>lapel(u,-.71+.14*v).map((v,i)=>i===2?v+.003:v) as V,.76);
+    for(let j=0;j<6;j++){
+      const start=.51-j*.019, sign=s*(.145-.016*j);
+      ribbon(m,10,(u,v)=>[sign*(1-u*.56)+.011*v*Math.sin(Math.PI*u),start-(.25+.05*grain(j))*u,
+          -.114-.026*Math.sin(u*Math.PI)],j%2?.011:.119);
     }
-  });
-  paint(coat,'red',()=>{
-    coat.loft([[0.529,0.243,0.228],[0.574,0.341,0.276],[0.646,0.297,0.278],[0.68,0.25,0.21]],0);
-    coat.oval([0.12,0.62,-0.221],0.142,0.117,0.12,0);
-    coat.stroke([[-0.32,0.61,0],[0,0.53,0.243],[0.31,0.629,0.05]],[0.039,0.062,0.03],0);
-  });
-  // Pull each hem as an S stroke. Split only at the tip; each fibre fades
-  // into a grey wash along its length instead of ending as a black spike.
-  paint(hem,'black',()=>{
-    for(let i=0;i<12;i++){
-      const x = (i-5.5)*0.039;
-      const d=.66+.12*Math.cos(1.8*i)+.065*Math.sin(3.8*i);
-      const p=(u:number,w:number):V=>{
-        const t=u*(.76+.27*Math.cos(i*2.21));
-        const curl=.165*Math.sin(6.3*t+.9*x)*Math.sin(Math.PI*t);
-        return [x*(.92+.41*t)+w, -t*d-curl, -.08-1.17*t+curl*.53];
-      };
-      mStrip(hem,p,i%3===1?.041:.132);
-    }
-  });
-  for(let i=0;i<hem.positions.length;i+=3){
-    const t=Math.max(0,(-hem.positions[i+2]-.55)/.78);
-    const dilution=t*t*(.17+.094*Math.sin(hem.positions[i]*31));
-    for(let k=0;k<3;k++) hem.colors[i/3*4+k]+=dilution;
+    ribbon(wet,16,(u,v)=>[s*(.16+v*.054+.051*u),.46-.38*u,-.01-.14*u],.04,false,.5);
   }
-  function mStrip(m: Ink, p:(t:number,w:number)=>V, width:number) {
-    for (let j=0;j<12;j++) {
-      const t=j/12, u=(j+1)/12;
-      const w=(v:number)=>width*(1-v)**.76;
-      const at=(v:number,r:number):V=>{
-        const [x,y,z]=p(v,r*.45);
-        return [x,y+r*.81,z-r*.7];
-      };
-      m.quad(at(t,-w(t)),at(t,w(t)),at(u,w(u)),at(u,-w(u)),0);
+  cloth(m,[[.03,.175,.138],[.085,.153,.127],[.145,.154,.117]],.015,32);
+  for(let i=0;i<3;i++) ribbon(m,44,(u,v)=>[.169*Math.sin(tau*u),.063+.023*i+
+    .023*Math.sin(tau*u+i)+.005*v,.14*Math.cos(tau*u)],i===1?.31:.113);
+  // Frayed belt tag and patinated fastener.
+  // Short, torn rain cape over one shoulder. Broken chalk marks follow
+  // the folds rather than crossing the silhouette with a uniform border.
+  const cape=(u:number,v:number):V=>{
+    const a=-.76+v*2.02;
+    const rag=.107*grain(v*4)+.073*Math.sin(v*12);
+    return [-.087-(.084+.15*u)*Math.cos(a),.563-u*(.238+rag)+.024*Math.sin(Math.PI*u),
+      .04+(.123+.022*u)*Math.sin(a)+.009*Math.cos(v*24)];
+  };
+  for(let j=0;j<=12;j++)for(let i=0;i<=42;i++){
+    const v=i/21-1,u=j/12;
+    const k=pigment(m,cape(u,v),(.062+.16*grain(v*.32))*(.63+.31*Math.cos(v*23+u*2))*(1-u*.79));
+    if(i&&j)join(m,k,43);
+  }
+  for(let i=0;i<19;i++)ribbon(m,13,(t,v)=>{
+    const p=cape(.16+t*(.61+.35*grain(i)),.97-i*.106+v*.016*Math.sin(t*3.14));
+    p[0]-=.009;return p;
+  },i%5===0?.46:i%2?.12:.008);
+  for(let i=0;i<4;i++){
+    const s=.12+i*.017;
+    ribbon(m,10,(u,v)=>[-s-.032*u+.007*v,.46-.38*u,.121+.045*Math.sin(u*Math.PI)],i%2?.061:.22);
+  }
+  m.diamond(-.091,.092,.128,.041,.034,104);
+  m.diamond(-.091,.092,.135,.024,.018,22);
+  for(let i=0;i<3;i++) ribbon(m,8,(u,v)=>[-.126-.061*u-.015*i+v*.01,
+    .074-u*(.231-.046*i),.124+.037*u],i?.124:.39);
+  cloth(m,[[.49,.105,.121],[.534,.158,.142],[.585,.146,.126],[.637,.104,.094]],.54,36,.083,true);
+  for(let j=0;j<3;j++) ribbon(m,30,(u,v)=>[.154*Math.sin(tau*u),.541+.022*j+.017*Math.cos(tau*u+j)+.011*v,
+    .142*Math.cos(tau*u)],j===1?.29:.81,true);
+  return m;
+}
+function face(){
+  const m=new Ink();
+  for(let i=0;i<14;i++) {
+    const side=i%2?1:-1;
+    ribbon(m,9,(u,v)=>[side*(.063+.011*Math.sin(3*u+.7*i)+.02*u+.005*v),
+      .188-u*(.236+.052*grain(i)),.087-.011*i+.014*u*u],i%3?.009:.064);
+  }
+  for(let i=0;i<4;i++)ribbon(m,8,(u,v)=>[(u-.5)*.124,.017+i*.013+u*.024+v*.009,
+    .119-.026*(2*u-1)**2],i%2?.026:.049);
+  cloth(m,[[0,.046,.062,.04],[.042,.064,.086,.02],[.103,.078,.103,.013],
+    [.181,.09,.091],[.222,.071,.071],[.24,.022,.031],[.24,0,0]],.007,24,.015);
+  // No features. Faded edge of a hood and loose fibres below the ears.
+  for(const s of [-1,1])for(let i=0;i<3;i++)
+    ribbon(m,9,(u,v)=>[s*(.066+.009*i+.016*Math.sin(4*u))+.013*v*(1-u),
+      .206-u*(.257+.036*i),.066-.038*i-.074*u*u],i?.018:.092);
+  return m;
+}
+// Three overlapping bands per half. The last edge is cut on the bias.
+function skirt(side:number,level:number){
+  const m=new Ink(),wet=haze(m);
+  const sheet=(t:number,u:number):V=>{
+    const v=(level+t)/3, f=(1+side*u)*.5;
+    const tear=level===2?t**4*(.081*grain(8*f)+.043*Math.sin(f*18+side)+.088*Math.max(0,1-Math.abs(.65-f)*26)):0;
+    return [side*(.013+.083*v)+u*(.119+.066*v),
+      -.261*t+tear-.048*t*f+.039*Number(level===0)*(1-t),.071*f-.101*Math.sin(f*2.8)+.027*Math.cos(14*f+v*1.45)-.029*v];
+  };
+  for(let j=0;j<=8;j++)for(let i=0;i<=32;i++){
+    const t=j/8,u=i/16-1;
+    const shade=.012+.066*(.5+.5*Math.cos(u*7+t*.4+level*.4))**2;
+    const k=pigment(m,sheet(t,u),shade*(.54+grain(u+t*.026))*(1+.59*level*t));
+    if(i&&j)join(m,k,33);
+  }
+  for(let i=0;i<7;i++)ribbon(m,12,(t,v)=>{
+    const p=sheet(t,(.962-i*.068+.012*v)*side);
+    p[2]-=.004;return p;
+  },i===1?.41:i%2?.066:.012);
+  for(let i=0;i<6;i++)ribbon(wet,12,(u,v)=>{
+    const p=sheet(u,-1+i*.38+.21*v);
+    p[1]-=u*u*(level===2?.124:.038);p[2]-=.012; return p;
+  },.024+i*.014,false,.41);
+  return m;
+}
+function limb(leg:boolean,proximal:boolean) {
+  const m=new Ink(),wet=haze(m);
+  const r=leg?(proximal?.107:.076):(proximal?.099:.068);
+  const profile=leg?(proximal?[.81,1,1,.88,.74,.63]:[.86,1,.95,.72,.56,.62]):
+    (proximal?[.72,1,.92,.99,1.19,1.37]:[1,.93,.84,.68,.58,.73]);
+  cloth(m,profile.map((v,i)=>[i*.226-.069,r*v,r*v*(leg?1.08:1)]),leg?.038:.066,28,.077);
+  m.oval([0,.025,0],r*.84,.169,r*.81,leg?8:18,14);
+  if(proximal&&!leg){
+    cloth(m,[[.914,.13,.13],[1.058,.143,.143],[1.06,.076,.076]],.017,32);
+    cloth(m,[[.882,.135,.135],[.925,.139,.139]],.31,32,.04);
+  }else if(!proximal){
+    for(let i=0;i<7;i++) {
+      const y=.14+.111*i, w=r*(1.09-i*.068);
+      ribbon(m,25,(t,v)=>[Math.sin(t*tau)*w,y+.074*v+.095*Math.sin(t*tau+i*.7),Math.cos(t*tau)*w*1.12],
+        i%3===0?.073:leg?.142:.245);
+    }
+    cloth(m,[[.82,r*.72,r*.76],[.95,r*.77,r*.79]],.013,22);
+  }
+  for(let j=0;j<6;j++)ribbon(wet,10,(u,v)=>{
+    const a=j*tau/6+u*.5,w=r*(profile[Math.round(u*5)]+.39*v);
+    return [Math.cos(a)*w,u*1.07,Math.sin(a)*w];
+  },.05,false,.38);
+  return m;
+}
+function boot(){
+  const m=new Ink();
+  cloth(m,[[-.082,.06,.123,.056],[-.055,.064,.138,.068],[-.017,.059,.123,.054],[.041,.051,.063],[.1,.058,.054]],.02,24,.02);
+  cloth(m,[[-.078,.063,.132,.063],[-.064,.065,.136,.063]],.084,24,.012);
+  return m;
+}
+function glove(){
+  const m=new Ink();
+  m.oval([0,-.032,.002],.043,.078,.047,10);
+  for(let i=0;i<4;i++)m.oval([-.017+i*.011,-.061,.038],.012,.034,.019,18,8);
+  m.oval([.032,-.023,.022],.022,.038,.028,43,8);
+  return m;
+}
+function edge(){
+  const m=new Ink();
+  for(const s of [-1,1]) {
+    const p=(u:number,v:number):V=>[v*.045*(1-u**6),s*.018*(1-u)*(.92-Math.abs(v)),.112+u*.973];
+    for(let i=0;i<16;i++) for(let j=0;j<=4;j++){
+      const v=[-1,-.84,-.17,.58,.83,1],t=[.004,.072,.92,.21,.014];
+      m.quad(p(i/16,v[j]),p((i+1)/16,v[j]),p((i+1)/16,v[j+1]),p(i/16,v[j+1]),t[j]*255);
     }
   }
-  limbInk(sleeve,true,false);
-  limbInk(cuff,false,false);
-  limbInk(thigh,true,true);
-  limbInk(shin,false,true);
-  // A single comma at each extremity instead of fingers and boot seams.
-  paint(fist,'black',()=>fist.oval([0,0,0],.086,.082,.116,0),.019);
-  paint(palm,'black',()=>palm.stroke([[0,0,-.07],[0,0,.035],[.012,-.02,.128],[.025,-.055,.235]],
-    [.046,.085,.062,.003],0,12),.027);
-  paint(foot,'black',()=>foot.loft([[-.095,0,0,0,.045],[-.081,.086,.147,0,.065],
-    [-.048,.092,.178,0,.079],[.008,.084,.124,0,.032],[.085,.061,.067,0,0],[.135,0,0]],0,17),.024);
-  for(const shape of [foot,palm,fist]) {
-    const wet=new Ink();
-    bleeds.set(shape,wet);
-    for(let j=0;j<7;j++) {
-      const a=tau*j/7;
-      fibre(wet,12,(t,s)=>{
-        const w=(shape===foot?.091:.075)*(.67+.83*s)*Math.sin(Math.PI*t)**.63;
-        return [w*Math.cos(a),w*Math.sin(a)+(shape===foot?-.021:0),
-          (shape===foot?-.20:-.134)+t*((shape===foot?.50:.32)+.04*Math.cos(j*4))];
-      },.59,.034);
-    }
-  }
-  paint(edge,'black',()=>{
-    edge.stroke([[0,0,-0.24],[0,0,0.14]],0.038,0);
-    edge.oval([0,0,0.147],0.144,0.077,0.042,0);
-    edge.stroke([[0,0,0.14],[0.023,0,0.72],[0.073,0,1.144],[0.16,0,1.42]],[0.057,0.048,0.032,0.002],0);
-  });
-  paint(edge,'white',()=>{
-    edge.stroke([[0,0,0.19],[0.023,0,0.72],[0.073,0,1.144],[0.16,0,1.42]],[0.035,0.028,0.014,0.001],255);
-    for(const s of [-1,1]) edge.quad([-0.027,s*0.056,0.19],[0.018,s*0.056,0.19],
-      [0.073,s*0.033,1.144],[0.015,s*0.048,0.72],255);
-  });
-  shadeCloth(hem,'hem');
-  shadeCloth(coat,'coat');
-  return {coat,mask,hat,hem,sleeve,cuff,fist,palm,thigh,shin,foot,edge};
+  m.stroke([[0,0,-.188],[0,0,.13]],.019,16);
+  m.stroke([[-.104,0,.104],[0,0,.09],[.104,0,.104]],[.009,.025,.009],54);
+  return m;
+}
+export function cutCloth(){
+  return {coat:jacket(),mask:face(),hat:canopy(),thigh:limb(true,true),shin:limb(true,false),
+    sleeve:limb(false,true),cuff:limb(false,false),hand:glove(),foot:boot(),edge:edge(),
+    hems:[-1,1].map(s=>[0,1,2].map(i=>skirt(s,i)))};
 }

@@ -4,6 +4,7 @@ import { CourtyardBattle } from '../game/battle.ts';
 import { CourtyardRun } from '../game/controls.ts';
 import { Journey } from '../game/journey.ts';
 import { seededRandom, emptyRanks } from '../game/cards.ts';
+import { divisions } from '../game/calligraphy.ts';
 import { castOnScreen, heroPose } from '../game/pose.ts';
 import { paintBattle } from '../game/overlay.ts';
 import { add, delta, length } from '../game/field.ts';
@@ -71,12 +72,14 @@ test('contact arc matches 155 degree cone at actual radius across eight view ang
   const cut = b.action!;
   assert.equal(cut.degrees,155);
   assert.equal(cut.radius,1.7);
+  const segments=divisions(1.7,155*Math.PI/180);
   for(let i=0;i<8;i++) {
     const arcs: {x:number,y:number}[][] = [];
-    paintBattle({text(){},rect(){},path(pts){if(pts.length===25) arcs.push(pts);}},run);
+    paintBattle({text(){},rect(){},path(pts){if(pts.length===segments+1) arcs.push(pts);}},run);
     const arc = arcs[0];
-    for(const n of [0,12,24]) {
-      const angle=cut.angle+(n/24-0.5)*155*Math.PI/180;
+    assert.ok(arc);
+    for(let n=0;n<=segments;n++) {
+      const angle=cut.angle+(n/segments-0.5)*155*Math.PI/180;
       const q=run.camera.project(add(cut.pos,{x:Math.cos(angle),z:Math.sin(angle)},1.7),0.045);
       assert.ok(Math.hypot(q.x-arc[n].x,q.y-arc[n].y)<1e-6);
     }
@@ -114,7 +117,7 @@ test('roll, charge, execute, shock, interruption and reduced effects retain game
       assert.equal(b.action,undefined);
       b.roll(add(b.player,{x:0,z:3}));
       b.advance(120);
-      assert.ok(heroPose(b).lift>1);
+      assert.ok(heroPose(b).lift>.18 && heroPose(b).lift<.4);
       b.advance(120);
       assert.ok(Math.abs(length(delta(b.player,start))-3)<1e-6);
       assert.ok(b.beginCharge());

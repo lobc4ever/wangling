@@ -160,6 +160,8 @@ async function assemble(archive, output) {
     if (process.argv.includes('--candidate')) {
       await rename(join(assets, 'resources'), join(project, 'review-images'));
       await rename(join(assets, 'resources.meta'), join(project, 'review-images.meta'));
+      await rename(join(project, 'README.md'), join(project, 'README-gallery-v2.2.0.md'));
+      await cp(join(workspace,'docs','MUT-220.md'), join(project,'README.md'));
       const log = '\n\n' + await readFile(join(workspace,'MODLOG.md'),'utf8');
       await writeFile(join(project, 'MODLOG.md'), log, { flag: 'a' });
     }

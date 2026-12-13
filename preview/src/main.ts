@@ -82,7 +82,11 @@ async function start() {
   window.addEventListener('keydown', e => {
     if (e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
-    if (key === 'p' || key === 'Escape') {
+    if (key === 'i') {
+      const run=journey.run;
+      run.ink=run.ink==='high'?'off':run.ink==='off'?'mid':'high';
+      canvas.dataset.ink=run.ink;
+    } else if (key === 'p' || key === 'Escape') {
       book.key('back');
     } else if (keys[key]) {
       book.key(keys[key]);

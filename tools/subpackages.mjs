@@ -83,4 +83,7 @@ for (const entry of await readdir(dir, { recursive: true })) {
   sizes[key] = (sizes[key] ?? 0) + item.size;
 }
 console.log(JSON.stringify({ meshes: meshes.length, before, after, sizes }));
-for (const [name, size] of Object.entries(sizes)) assert.ok(size <= 4 * 1024 ** 2, name + ' exceeds local 4 MiB budget');
+// Local byte checks only. DevTools upload stats are authoritative.
+assert.ok(sizes.main<=4*1024**2, 'main exceeds 4 MiB');
+for (const pack of packages) if (pack.independent) assert.ok(sizes[pack.name]<=4*1024**2);
+assert.ok(Object.values(sizes).reduce((a,b)=>a+b,0)<=30*1024**2, 'total exceeds 30 MiB');

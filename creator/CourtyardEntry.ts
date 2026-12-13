@@ -1,7 +1,7 @@
 import {
   _decorator, Camera, Canvas, Color, Component, EventKeyboard, EventTouch, Game, game,
   Graphics, input, Input, instantiate, KeyCode, Label, Layers, Node, Rect, screen, sys, UITransform, Vec3, view,
-  Texture2D, Sprite, SpriteFrame,
+  Texture2D, Sprite, SpriteFrame, gfx, Material, Mesh, MeshRenderer, utils,
 } from 'cc';
 import { Book } from '../game/book.ts';
 import { Journey } from '../game/journey.ts';
@@ -13,6 +13,7 @@ import type { Point } from '../game/field.ts';
 import type { Painting } from '../game/overlay.ts';
 import { modelWash, presentation, Wayfarer } from '../game/wayfarer.ts';
 import { trailingInk } from '../game/brush.ts';
+import { Wake,stamps } from '../game/wake.ts';
 import { InkParticles } from '../game/ink-particles.ts';
 import { groundArt, sheet } from '../game/terrain.ts';
 import { landscape } from '../game/scenery.ts';
@@ -154,6 +155,25 @@ export class CourtyardEntry extends Component {
   private refresh = 0;
   private network = (event: { isConnected: boolean }) => { if (event.isConnected) this.journey.online(); };
   private hero = new Wayfarer();
+  private wake=new Wake();
+  private band?:Mesh;
+  private stroke!:MeshRenderer;
+  private shade=new Material();
+  private ribbon() {
+    const w=this.wake;
+    w.update(this.run);
+    this.stroke.node.active=w.indices.length>0;
+    if(!this.stroke.node.active)return;
+    const geometry={positions:w.positions,colors:w.colors,indices16:w.indices,minPos:w.minPos,maxPos:w.maxPos};
+    if(!this.band){
+      this.band=utils.MeshUtils.createDynamicMesh(0,geometry,undefined,{
+        maxSubMeshes:1,maxSubMeshVertices:w.positions.length/3,maxSubMeshIndices:w.indices16.length
+      });
+      this.stroke.mesh=this.band;
+    }
+    this.band.updateSubMesh(0,geometry);
+    this.stroke.onGeometryChanged();
+  }
   private particles = new InkParticles();
   private figure!: InkRenderer;
   private bloom!: InkRenderer;
@@ -189,6 +209,13 @@ export class CourtyardEntry extends Component {
     if (!soldier || !spear || !general || !camera) throw new Error('请重新组装首卷工程。');
     const player = new Node('行者');
     scene.addChild(player);
+    const streak=new Node('行墨');
+    player.addChild(streak);
+    this.stroke=streak.addComponent(MeshRenderer);
+    this.shade.initialize({effectName:'builtin-unlit',defines:{USE_VERTEX_COLOR:true},
+      states:{rasterizerState:{cullMode:gfx.CullMode.NONE},depthStencilState:{depthWrite:false},
+        blendState:{targets:[{blend:true,blendSrc:gfx.BlendFactor.SRC_ALPHA,blendDst:gfx.BlendFactor.ONE_MINUS_SRC_ALPHA}]}}});
+    this.stroke.setSharedMaterial(this.shade,0);
     this.figure = new InkRenderer(player);
     this.bloom = new InkRenderer(player,true);
     this.templates = { soldier, spear, general };
@@ -290,6 +317,7 @@ export class CourtyardEntry extends Component {
     for (const units of this.pool.values()) for (const unit of units) unit.ink?.dispose();
     this.paper?.destroy();
     this.groundFrame?.destroy();
+    this.stroke?.node.destroy();this.band?.destroy();this.shade.destroy();
     this.figure?.dispose();
     this.bloom?.dispose();
     this.journey.dispose();
@@ -445,8 +473,9 @@ export class CourtyardEntry extends Component {
     this.node.lookAt(this.aim);
     const view=presentation(b.player,this.run.camera.yaw);
     const body=view.parts(this.hero.sample(b,this.run.swipe,this.run.camera.yaw));
-    this.figure.show(body);
-    this.bloom.show(modelWash(body).concat(view.parts(this.hero.plumes)));
+    const front=view.front(body);
+    this.figure.show(front);
+    this.bloom.show(this.run.reducedEffects||this.run.ink!=='high'?[]:modelWash(front));
     this.drawTerrain();
     this.wash.begin();
     if (!this.terrain.active) {
@@ -458,6 +487,8 @@ export class CourtyardEntry extends Component {
       for (const obstacle of b.stage.obstacles) slab(obstacle,'#43382b');
     }
     landscape(this.wash, this.run);
+    stamps(this.wash,this.run);
+    this.ribbon();
     this.particles.update(this.run,body,this.hero.history[0]);
     this.particles.paint(this.wash,this.run.camera);
     trailingInk(this.wash, this.run, this.hero.history);

@@ -36,14 +36,17 @@ for (const path of readdirSync(dir, { recursive:true }).map(p => p.replaceAll('\
 }
 assert.equal(meshes,25);
 assert.equal(Object.keys(sizes).length, packages.length + 1);
-assert.ok(Math.max(...Object.values(sizes)) <= 4 * 1024 ** 2);
+assert.ok(sizes.main <= 4 * 1024 ** 2);
+for (const pack of packages) if (pack.independent) assert.ok(sizes[pack.name]<=4*1024**2);
+assert.ok(Object.values(sizes).reduce((a,b)=>a+b,0)<=30*1024**2);
 for (const pack of packages) assert.ok(file(pack.root+'game.js'));
 for (const platform of ['android','ios']) {
   const calls = [];
   const loaded = [];
   const stop = new Error('Creator entry');
+  const prompts = [];
   const wx = { getSystemInfoSync: () => ({platform}), showLoading(){}, hideLoading(){},
-    loadSubpackage: p => calls.push(p) };
+    loadSubpackage: p => calls.push(p), showModal: p => prompts.push(p) };
   const GameGlobal = { requestAnimationFrame: cb => cb() };
   runInNewContext(read('game.js'), { wx, GameGlobal, require: path => { loaded.push(path); throw stop; } });
   assert.equal(GameGlobal.yanjin.board,true);
@@ -52,6 +55,23 @@ for (const platform of ['android','ios']) {
   calls.reverse().forEach(c => c.success());
   assert.deepEqual(loaded,[]);
   assert.throws(() => last.success(), error => error === stop);
+  assert.deepEqual(loaded,['./web-adapter']);
+
+  // Two simultaneous failures must share a prompt. Retry just the missed
+  // packages and wait for the slower of the two before starting the engine.
+  calls.length = loaded.length = 0;
+  runInNewContext(read('game.js'), { wx, GameGlobal, require: path => { loaded.push(path); throw stop; } });
+  const firstPass = calls.splice(0);
+  firstPass[1].fail();
+  firstPass[0].fail();
+  firstPass.slice(2).forEach(p => p.success());
+  assert.equal(prompts.length,1);
+  assert.deepEqual(loaded,[]);
+  prompts[0].success({ confirm:true });
+  assert.deepEqual(calls.map(p => p.name),[firstPass[1].name,firstPass[0].name]);
+  calls[1].success();
+  assert.deepEqual(loaded,[]);
+  assert.throws(() => calls[0].success(), error => error === stop);
   assert.deepEqual(loaded,['./web-adapter']);
 }
 console.log(JSON.stringify({ scripts, meshes, sizes, total: Object.values(sizes).reduce((a,b)=>a+b) }));

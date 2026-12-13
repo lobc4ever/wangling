@@ -1,39 +1,5 @@
-// All moves go through the playable input API. Rewind recreates the run
-// and replays its history so ink, gait and interrupted turns stay in sync.
+import {scenes,command,reset} from './folio-scenes.mjs';
 const el=selector=>document.querySelector(selector);
-const point=(x,y=367)=>({x,y});
-const tap=(r,x,y)=>{r.press(1,point(x,y)); r.release(1,point(x,y));};
-function swipe(r,t,at,up=false) {
-  const target=up?point(180,228):point(288,367);
-  if(t===at-80) r.press(1,point(168,367));
-  if(t===at-60) r.drag(1,target);
-  if(t===at) r.release(1,target);
-}
-import {scenes} from './folio-scenes.mjs';
-function command(r,t,i) {
-  if(i===7) {
-    if(t===100) r.press(1,point(180,390));
-    if(t===1000) r.release(1,point(180,390));
-    if(t===1080) tap(r,301);
-  } else if(i===8) {
-    if(t===20) tap(r,180,177);
-  } else if(i===6) {
-    if(t===420) tap(r,301);
-    if(t===800) tap(r,59);
-    swipe(r,t,960,true);
-  } else {
-    if(t===20) tap(r,301);
-    if(i===2 || i===5) swipe(r,t,460);
-    if(i===3) swipe(r,t,300);
-    if(i===5) {
-      if(t===520 || t===620) tap(r,282,387);
-    } else if(i!==0 && t===500) tap(r,59);
-    if(i===1 || i===4) {
-      if(t===680) tap(r,301);
-      if(t===1120) tap(r,59);
-    }
-  }
-}
 function paper(ctx) {
   const begin=(pts,closed)=>{
     ctx.beginPath();
@@ -50,10 +16,10 @@ function paper(ctx) {
     }
   };
 }
-async function panel([make,Run,paint],canvas) {
+async function panel([make,Run,paint],canvas,which) {
   const source=document.createElement('canvas');
   source.className='source';
-  const factor=window.captureFrame?3:2;
+  const factor=window.captureFrame?2:1.5;
   const density=factor/Math.min(devicePixelRatio,2);
   source.style.width=360*density+'px';
   source.style.height=640*density+'px';
@@ -63,31 +29,35 @@ async function panel([make,Run,paint],canvas) {
   const ctx=canvas.getContext('2d',{alpha:false});
   ctx.lineCap=ctx.lineJoin='round';
   const ink=paper(ctx);
-  return (scene,t,reset,quiet,present)=>{
-    if(reset) run.restart();
-    run.reducedEffects=quiet;
-    if(t) run.update(10);
+  return (scene,t,first,grade,present)=>{
+    if(first)reset(run,scene);
+    run.ink=which===1?'off':grade==='mid'?'mid':'high';
+    run.reducedEffects=which===2&&grade==='low';
+    if(t)run.update(10);
     command(run,t,scene);
-    if(!present) return;
+    if(!present){world.step(run);return;}
     world.draw(run);
-    const zoom=canvas.width/scenes[scene][4];
-    const focus=scene===6?336:scene===7?364:scene===8?333:350;
-    ctx.setTransform(zoom,0,0,zoom,canvas.width/2-180*zoom,canvas.height/2-focus*zoom);
-    ctx.drawImage(source,0,0,360,640);
-    paint(ink,run);
+    const zoom=el('#zoom').checked && !window.captureFrame;
+    const height=zoom?742:1280;
+    if(canvas.height!==height)canvas.height=height;
+    const scale=zoom?720/(scene===3?228:155):2;
+    ctx.setTransform(scale,0,0,scale,360-180*scale,height/2-(zoom?345:320)*scale);
+    ctx.drawImage(source,0,0,360,640);paint(ink,run);
+    return {count:run.battle.enemies.length,ms:run.battle.ms,view:run.camera.focus};
   };
 }
 
 export async function folio(builds) {
   try {
     const views=Array.from(document.querySelectorAll('figure canvas'));
-    const panels=await Promise.all(builds.map((b,i)=>panel(b,views[i])));
+    const panels=await Promise.all(builds.map((b,i)=>panel(b,views[i],i)));
     let scene=0,ms=-10,playing=false,last=0,accum=0;
-    const track=el('input[type=range]'),play=el('#play'),quiet=el('#quiet');
+    const track=el('input[type=range]'),play=el('#play'),grade=el('#ink');
     const choose=(n,pause=false)=>{
       scene=n;ms=-10;
-      const [name,note,cue,end,,reduced]=scenes[n];
-      quiet.checked=reduced;
+      const [name,note,cue,end]=scenes[n];
+      el('#views').classList.toggle('zoom',el('#zoom').checked);
+      el('#grade').textContent={high:'D',mid:'C',low:'E'}[grade.value];
       el('#label').textContent=name;
       el('#hint').textContent=note;
       el('#cue').style.left=cue*100/end+'%';
@@ -102,10 +72,11 @@ export async function folio(builds) {
       if(goal<ms || redraw) ms=-10;
       while(ms<goal) {
         ms+=10;
-        // Advance every input tick, but submit only one pair of WebGL
+        // Advance every input tick, but submit only one set of WebGL
         // frames per refresh in live playback. Export uses all samples.
         const present=!live || ms===goal || ms===0;
-        for(const draw of panels) draw(scene,ms,ms===0,quiet.checked,present);
+        const results=panels.map(draw=>draw(scene,ms,ms===0,grade.value,present));
+        if(present && results.some(v=>JSON.stringify(v)!==JSON.stringify(results[0])))throw Error('回放机位或时间不一致');
       }
       track.value=ms;
       el('#time').textContent=ms+' / '+end+' ms';
@@ -117,6 +88,7 @@ export async function folio(builds) {
     }
     if(window.captureFrame) {
       for(let i=0;i<scenes.length;i++) {
+        grade.value=i===3?'low':'high';
         choose(i,true);
         for(let t=0;t<=scenes[i][3];t+=10) {
           seek(t);
@@ -133,11 +105,15 @@ export async function folio(builds) {
     });
     play.disabled=false;
     play.onclick=()=>run(!playing);
-    el('#prev').onclick=()=>{run(false);seek(ms-10);};
+    el('#prev').onclick=()=>{run(false);seek(ms-10,false,true);};
     el('#next').onclick=()=>{run(false);seek(ms+10);};
     el('#again').onclick=()=>choose(scene);
-    track.oninput=()=>{run(false);seek(+track.value);};
-    quiet.onchange=()=>seek(ms,true);
+    track.oninput=()=>{run(false);seek(+track.value,false,true);};
+    grade.onchange=el('#zoom').onchange=()=>{
+      el('#grade').textContent={high:'D',mid:'C',low:'E'}[grade.value];
+      el('#views').classList.toggle('zoom',el('#zoom').checked);
+      const current=ms;ms=-10;seek(current,false,true);
+    };
     document.addEventListener('keydown',e=>{
       if(e.target.matches('input,select,button') && e.key===' ') return;
       const key={'ArrowRight':'#next','ArrowLeft':'#prev',' ':'#play'}[e.key];

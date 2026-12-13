@@ -150,13 +150,13 @@ export const CAMPAIGN: readonly Stage[] = [
   stage(11, '同袍', [34, 34, 42], 67, [['shield', 'shield'], ['bow', 'bow'], []], '把双盾引到桥脚，沿岸追弓'),
   stage(12, '同袍', [36, 36, 40], 68, [['spear', 'bow'], ['spear', 'spear'], ['bow']], '同侧引轨，等第二枪落空再切回'),
   stage(13, '同袍', [38, 38, 42], 69, [['shield', 'bow'], ['shield', 'bow'], ['shield']], '在竹篱侧口蓄力，等后排露出'),
-  stage(14, '同袍', [40, 40, 40], 70, [['spear', 'bow'], ['spear', 'bow'], ['spear', 'bow']], '走出第一线，把翻滚留给第二线'),
+  stage(14, '同袍', [40, 40, 40], 70, [['spear', 'bow'], ['spear', 'bow'], ['spear', 'bow']], '走出第一线，把闪身留给第二线'),
   stage(15, '同袍', [39, 39, 40], 85, [['spear'], ['spear'], []], '看清举刃的旗，趁另一位收招回切', ['long', 'short']),
   stage(16, '归雁', [40, 40, 44], 68, [['shield', 'bow', 'spear'], ['shield', 'bow', 'spear'], ['shield', 'bow']], '先冲出兵少的一侧，把追兵引到岸边'),
-  stage(17, '归雁', [42, 42, 46], 69, [['spear', 'spear', 'bow'], ['spear', 'bow', 'bow'], ['spear', 'bow']], '贴亭反切，留翻滚追后排'),
+  stage(17, '归雁', [42, 42, 46], 69, [['spear', 'spear', 'bow'], ['spear', 'bow', 'bow'], ['spear', 'bow']], '贴亭反切，留闪身追后排'),
   stage(18, '归雁', [44, 44, 44], 70, [['shield', 'spear', 'bow'], ['shield', 'shield', 'spear'], ['shield', 'spear', 'bow']], '等盾转身，再换到另一处林口'),
   stage(19, '归雁', [46, 42, 46], 71, [['shield', 'shield', 'bow'], ['shield', 'bow', 'bow', 'spear'], ['shield', 'spear', 'bow']], '让开中线，走浅水左侧的大弧'),
-  stage(20, '归雁', [48, 48, 48], 90, [['shield', 'bow', 'spear'], ['shield', 'bow', 'spear'], []], '先解两翼，留翻滚避守将第二招', ['lord']),
+  stage(20, '归雁', [48, 48, 48], 90, [['shield', 'bow', 'spear'], ['shield', 'bow', 'spear'], []], '先解两翼，留闪身避守将第二招', ['lord']),
 ];
 
 const ENDLESS_BOSSES: readonly (readonly Boss[])[] = [['general'], ['captain'], ['long', 'short'], ['lord']];

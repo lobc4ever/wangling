@@ -3,7 +3,9 @@ import type { Point } from './field.ts';
 import type { Contact, CourtyardBattle, Enemy } from './battle.ts';
 import { isBoss } from './waves.ts';
 import type { AtlasEnemy } from './waves.ts';
-import { rollMotion, rollMs, sampleKeys } from './footwork.ts';
+import { sampleKeys } from './footwork.ts';
+import { dart } from './choreography.ts';
+import { FLASH as rollMs } from './stride.ts';
 
 const rest = { tilt: 0, leg: 0, arm: 0, yaw: 0, twist: 0, lean: 0, lift: 0, left: 0, cloth: 0, scale: 1 };
 export type Pose = typeof rest;
@@ -20,7 +22,7 @@ export function heroPose(b: CourtyardBattle, swipe?: Point) {
   let facing = b.facing;
   if (b.phase === 'lost') return { ...rest, tilt: -1.32, facing };
   if (b.rollStart !== undefined && b.ms-b.rollStart < rollMs) {
-    const roll = sampleKeys(rollMotion,b.ms-b.rollStart);
+    const roll = sampleKeys(dart,b.ms-b.rollStart);
     return { ...rest, tilt: roll.spine*Math.PI/180, lift: Math.max(roll.front[1],roll.rear[1]), roll, facing };
   }
   if (b.chargeAt !== null || swipe) {

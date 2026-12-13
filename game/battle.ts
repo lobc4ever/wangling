@@ -1,3 +1,4 @@
+import { Stride } from './stride.ts';
 import { add, clamp, delta, dot, length, unit } from './field.ts';
 import type { Point } from './field.ts';
 import { ENEMIES, FIRST_VOLUME, isBoss, isTwin, LIVE_LIMIT, MINIMUM_MS, stageArrivals } from './waves.ts';
@@ -190,6 +191,7 @@ export class CourtyardBattle {
     this.openingShield = this.orders.includes('shield') ? 12 : 0;
   }
 
+  readonly stride=new Stride();
   get pending() { return this.arrivals.length - this.cursor; }
 
   // Store simulation data only. Stage rules and event handlers come from the current build.
@@ -215,6 +217,7 @@ export class CourtyardBattle {
         !Number.isInteger(data.cursor) || data.cursor < 0 || data.cursor > arrivals.length ||
         data.enemies.length + data.kills !== data.cursor || data.enemies.length > LIVE_LIMIT ||
         !['battle', 'countdown', 'paused', 'won', 'lost'].includes(state.phase)) throw Error('战斗存档不匹配');
+    this.stride.clear();
     this.score.restore(score);
     Object.assign(this, state);
     // Older saves contained cosmetic effects. Never replay stale contacts or sound.
@@ -490,7 +493,9 @@ export class CourtyardBattle {
     }
     this.effects = this.effects.filter(e => this.ms - e.at < 650);
     this.spawn();
+    const previous=this.player, flash=this.rollStart;
     this.movePlayer();
+    this.stride.tick(this,previous,flash);
     while (this.delayed[0]?.at <= this.ms) this.resolveDelayed();
     this.auto();
     this.tryWin();

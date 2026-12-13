@@ -157,7 +157,7 @@ export class Book {
       for (let i = 0; i < 6; i++) p.rect(rect(60 + (i * 61 % 188), 268 + i * 4, 52 - i * 4, 1), '#9cab96');
       p.path([{x:147,y:278},{x:155,y:282},{x:191,y:282},{x:198,y:277}], ink, 3);
       p.path([{x:167,y:277},{x:172,y:264},{x:188,y:286}], ink, 2);
-      center(j.hasSave ? b.stage.name + '　·　' + r.total + ' 分' : '点地连斩　·　划动弦月　·　双点翻滚', 309, 13);
+      center(j.hasSave ? b.stage.name + '　·　' + r.total + ' 分' : '点地连斩　·　划动弦月　·　双点闪身', 309, 13);
       center(j.best ? '个人最佳　' + j.best.total + ' 分　/　' + j.best.cleared + ' 关' : '按住蓄力，松手出刀', 337, 13, moss);
       center(j.hasSave ? '第 ' + b.stage.number + ' 关　 /　 ' + b.stage.name : '初 渡　 /　 松江古渡', 562, 11, moss);
     } else if (j.screen === 'confirm') {
@@ -170,7 +170,7 @@ export class Book {
       center('左手操作会对调斩杀与暂歇', 480, 13, moss);
     } else if (j.screen === 'collection') {
       heading('见闻');
-      const tips: Record<string, string> = { 骨卒: '圆圈收拢时翻滚', 枪卫: '双线箭齿，横向躲开', 骨将: '齿圈落下前撤出',
+      const tips: Record<string, string> = { 骨卒: '圆圈收拢时闪身', 枪卫: '双线箭齿，横向躲开', 骨将: '齿圈落下前撤出',
         弓手: '断线锁定后侧移', 盾卫: '绕开前压，从背后进攻', 关弩校尉: '站入双线之间',
         长旗骨将: '主攻时撤出齿圈', 短旗骨将: '留意交替横扫', 雁津守将: '横扫后提防双线' };
       if (!j.seen.size) center('遇见敌人或解锁联动后记入此册', 264);
@@ -182,7 +182,7 @@ export class Book {
       for (const y of [242, 406]) for (const d of [-5, 5])
         p.path([{x:271,y:y+d},{x:142,y:326+d}], moss, 2);
       p.path([{x:172,y:327},{x:103,y:327},{x:103,y:257},{x:94,y:270}], ink, 4);
-      center('见双线向左翻滚，再绕到枪卫身侧', 469, 13, moss);
+      center('见双线向左闪身，再绕到枪卫身侧', 469, 13, moss);
     } else if (j.screen === 'share') {
       const s = r.summary!;
       heading('我的战绩');

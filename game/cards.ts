@@ -1,17 +1,17 @@
 export const CARDS = {
   return: { name: '回锋', values: [30, 40, 50, 60, 70], describe: (n: number) => '划出弦月后折返 · ' + n + '% 基础伤害' },
   fracture: { name: '裂阵', values: [35, 45, 55, 65, 75], describe: (n: number) => '蓄满松手射出裂波 · ' + n + '% 基础伤害' },
-  shadow: { name: '留影', values: [12, 16, 20, 24, 28], describe: (n: number) => '双点翻滚留下墨影 · ' + n + ' 点伤害' },
+  shadow: { name: '留影', values: [12, 16, 20, 24, 28], describe: (n: number) => '双点闪身留下墨影 · ' + n + ' 点伤害' },
   echo: { name: '余震', values: [20, 25, 30, 35, 40], describe: (n: number) => '震域原地再震 · ' + n + '% 基础伤害' },
   sigil: { name: '破甲符', values: [8, 11, 14, 17, 20], describe: (n: number) => '普攻第三刀挂裂痕 · 受伤 +' + n + '%' },
   drum: { name: '战鼓', values: [3, 4, 5, 6, 7], describe: (n: number) => '单招三杀 · 额外回 ' + n + ' 怒' },
   lantern: { name: '引魂灯', values: [1.2, 1.4, 1.6, 1.8, 2], describe: (n: number) => '点斩牵引骨卒 · 范围 ×' + n },
-  armor: { name: '铁衣', values: [3, 5, 7, 9, 11], describe: (n: number) => '完美翻滚后获得 ' + n + ' 点盾' },
+  armor: { name: '铁衣', values: [3, 5, 7, 9, 11], describe: (n: number) => '完美闪身后获得 ' + n + ' 点盾' },
 } as const;
 
 export const ORDERS = {
   wide: { name: '展弦令', detail: '下一关弦月半径 4.32 米' },
-  perfect: { name: '从容令', detail: '下一关完美翻滚窗口 0.22 秒' },
+  perfect: { name: '从容令', detail: '下一关完美闪身窗口 0.22 秒' },
   shield: { name: '先阵令', detail: '下一关开场获得 12 点盾' },
 } as const;
 
@@ -26,7 +26,7 @@ const ORDER_IDS = Object.keys(ORDERS) as Order[];
 export const PAIRS = [
   { active: 'return', partner: 'sigil', name: '合刃', hint: '折返击中裂痕，向其身后出穿透刀气' },
   { active: 'fracture', partner: 'drum', name: '擂鼓破阵', hint: '裂波三杀，僵直精英或延长首领收招' },
-  { active: 'shadow', partner: 'lantern', name: '灯下伏兵', hint: '斩杀聚怪后两秒内翻滚，墨影扫两次' },
+  { active: 'shadow', partner: 'lantern', name: '灯下伏兵', hint: '斩杀聚怪后两秒内闪身，墨影扫两次' },
   { active: 'echo', partner: 'armor', name: '镇关', hint: '带铁衣盾开震域，余震扩大至七米' },
 ] as const;
 

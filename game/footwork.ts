@@ -5,7 +5,7 @@ import { clamp } from './field.ts';
 // pelvis pitch, so a planted limb need not rotate through the ground.
 type Foot = [forward:number, height:number, pitch:number];
 type Pair = [forward:number, height:number];
-function key(
+export function key(
   at:number, pelvis:Pair, spine:number, brim:number, front:Foot, rear:Foot,
   grip:Pair, palm:Pair, edge:number, flare:number, silk:number,
 ) {

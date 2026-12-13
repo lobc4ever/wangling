@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Wayfarer } from '../game/wayfarer.ts';
+import { point,tie } from '../game/wayfarer-mesh.ts';
+import { Wayfarer,bindings } from '../game/wayfarer.ts';
 import { joint } from '../enemy-atlas/assets/Atlas/Ink.ts';
 import { FIRST_VOLUME } from '../game/waves.ts';
 import { CourtyardRun } from '../game/controls.ts';
@@ -14,16 +15,16 @@ function observe(run:CourtyardRun,hero:Wayfarer) {
   const b=run.battle;
   const before=JSON.stringify(run.snapshot());
   const parts=hero.sample(b,run.swipe);
-  assert.equal(parts.length,18);
+  assert.equal(parts.length,bindings.length);
   for(const {transform:{p,q,s}} of parts) {
     assert.ok([...p,...q,...s].every(Number.isFinite));
     assert.ok(Math.abs(Math.hypot(...q)-1)<1e-6);
   }
   const trail=hero.history[0];
   assert.equal(trail.ms,b.ms);
-  assert.deepEqual(trail.knot,joint(parts[0].transform,[0.12,0.62,-0.221]).p);
+  assert.deepEqual(trail.knot,joint(parts[0].transform,tie).p);
   const blade=parts.find(({transform})=>transform.p===trail.grip)!;
-  assert.deepEqual(trail.tip,joint(blade.transform,[0.16,0,1.42]).p);
+  assert.deepEqual(trail.tip,joint(blade.transform,point).p);
   let drops=0;
   const poly=(pts:{x:number;y:number}[])=>{
     for (const q of pts) assert.ok(Number.isFinite(q.x+q.y));

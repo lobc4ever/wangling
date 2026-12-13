@@ -113,10 +113,10 @@ test('released particles do not affect combat, pause or save data and emit once 
   const {r,ink,draw,step,paint}=scene();
   assert.ok(r.battle.roll({x:6,z:-4}));
   draw();
-  for(let i=0;i<20;i++) step();
+  for(let i=0;i<22;i++) step();
   const count=()=>ink.drops.filter(d=>d.source==='landing').length;
   assert.equal(count(),5);
-  assert.ok(ink.drops.filter(d=>d.source==='landing').every(d=>d.born===200));
+  assert.ok(ink.drops.filter(d=>d.source==='landing').every(d=>d.born===220));
   r.battle.pause();
   const state=structuredClone(r.snapshot()), marks=paint();
   for(let i=0;i<10;i++){step();draw();}

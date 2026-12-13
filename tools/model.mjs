@@ -7,8 +7,8 @@ import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import {build} from 'esbuild';
 import assert from 'node:assert/strict';
 import {Wayfarer,bindings,links} from '../game/wayfarer.ts';
-import {glideKeys,rollMotion,steps} from '../game/footwork.ts';
-import {bleedOf,glideWash} from '../game/wayfarer-mesh.ts';
+import {clips} from '../game/choreography.ts';
+import {bleedOf} from '../game/wayfarer-mesh.ts';
 
 globalThis.FileReader ??= class {
   async readAsArrayBuffer(blob) {
@@ -26,22 +26,8 @@ function bone(name,parent) {
   return b;
 }
 const root=bone('Pelvis');
-// Separate transparent mesh nodes share one geometry. Keep them off the
-// shortened shin scale and retain the original 57-joint skin.
-const pigment=glideWash();
-const veil=new T.BufferGeometry();
-veil.setAttribute('position',new T.Float32BufferAttribute(pigment.positions,3));
-veil.setAttribute('color',new T.Float32BufferAttribute(pigment.colors,4));
-veil.setIndex(pigment.indices);
-const ink=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,transparent:true,depthWrite:false});
-const plumes=['Glide_R','Glide_L'].map(name=>{
-  const mesh=new T.Mesh(veil,ink);
-  mesh.name=name;
-  scene.add(mesh);
-  return mesh;
-});
 const joints=[],skin=[];
-const parents=[-1,0,1,-1,-1, -1,5,6,0,8,9,10, -1,12,13,0,15,16];
+const parents=[-1,0,1,-1,-1, -1,5,6,0,8,9,10, -1,12,13,0,15,16,3,18,4,20];
 for(const [i,name] of bindings.entries()) {
   const b=bone(name.replace('.','_'),joints[parents[i]]??root);
   joints.push(b);
@@ -61,10 +47,6 @@ function setWorld(b,p,q) {
 }
 function pose(rig,clip,ms) {
   const parts=rig.study(ms,clip);
-  rig.plumes.forEach(({transform:{p,q,s}},i)=>{
-    setWorld(plumes[i],p,q);
-    plumes[i].scale.fromArray(s);
-  });
   const snapshot=rig.history[0];
   root.position.fromArray(snapshot.waist);
   parts.forEach(({transform:{p,q,s}},i)=>{
@@ -84,36 +66,44 @@ function pose(rig,clip,ms) {
   return parts;
 }
 
-const parts=pose(new Wayfarer(),'steps',0);
+const parts=pose(new Wayfarer(),'Bind',0);
 const position=[],color=[],joint=[],weight=[],indices=[];
-function vertex(b,v,c) {
+function vertex(b,v,c,other=b,f=0) {
   position.push(...new T.Vector3().fromArray(v).applyMatrix4(b.matrixWorld).toArray());
   color.push(c[0],c[1],c[2],c[3]??1);
-  joint.push(bones.indexOf(b),0,0,0);
-  weight.push(1,0,0,0);
+  joint.push(bones.indexOf(b),bones.indexOf(other),0,0);
+  weight.push(1-f,f,0,0);
+}
+// Feather the seams of the elbow, knee and train onto their parent.
+function panel(i,mesh,j,alpha) {
+  const v=mesh.positions.slice(j*3,j*3+3);
+  const y=v[1];
+  const level=/Train|Rag/.test(bindings[i]) ? Math.max(0,1+y/.055)
+    : /Calf|Cuff/.test(bindings[i]) ? Math.min(1,Math.max(0,1-y/.18)):0;
+  vertex(skin[i],v,mesh.colors.slice(j*4,j*4+(alpha?4:3)),skin[parents[i]]??root,level*.34);
 }
 for(const [i,{mesh}] of parts.entries()) {
   const base=position.length/3;
   for(let j=0;j<mesh.positions.length/3;j++)
-    vertex(skin[i],mesh.positions.slice(j*3,j*3+3),mesh.colors.slice(j*4,j*4+3));
+    panel(i,mesh,j,false);
   indices.push(...mesh.indices.map(index=>index+base));
 }
 // In the game the same joint centres are projected into two brush strokes.
 // A tapered closed section keeps them visible from all sides in a 3D editor.
 for(const [side,chain] of scarves.entries()) {
   for(let i=0;i<=links;i++) {
-    const u=i/links, r=(side?.075:.112)*(.37*(1-u)+Math.sin(Math.PI*u)**.78);
+    const u=i/links, r=(side?.047:.066)*(.37*(1-u)+Math.sin(Math.PI*u)**.78);
     const base=position.length/3;
     for(let j=0;j<8;j++){
       const a=Math.PI*j/4;
-      vertex(chain[i],[r*Math.cos(a),0,r*.67*Math.sin(a)],[.76-.27*u,.006,.008]);
+      vertex(chain[i],[r*Math.cos(a),0,r*.42*Math.sin(a)],[.76-.27*u,.006,.008],chain[i-1]??chain[i],i>0?.12:0);
       const p=base+j,q=base+(j+1)%8;
       if(i) indices.push(p-8,p,q,q,q-8,p-8);
     }
   }
 }
 const skeleton=new T.Skeleton(bones);
-let triangles=plumes.length*pigment.indices.length/3;
+let triangles=0;
 function attach(name,transparent) {
   const geo=new T.BufferGeometry();
   geo.setAttribute('position',new T.Float32BufferAttribute(position,3));
@@ -135,13 +125,13 @@ for(const [i,part] of parts.entries()) {
   if(!mesh) continue;
   const base=position.length/3;
   for(let j=0;j<mesh.positions.length/3;j++)
-    vertex(skin[i],mesh.positions.slice(j*3,j*3+3),mesh.colors.slice(j*4,j*4+4));
+    panel(i,mesh,j,true);
   indices.push(...mesh.indices.map(index=>index+base));
 }
 attach('SJ08_wash',true);
 function bake(clip,times) {
   const rig=new Wayfarer();
-  const nodes=[...bones,...plumes];
+  const nodes=[...bones];
   const motion=nodes.map(()=>({p:[],q:[],s:[]}));
   for(const ms of times){
     pose(rig,clip,ms);
@@ -162,18 +152,13 @@ function bake(clip,times) {
       new T.QuaternionKeyframeTrack(b.name+'.quaternion',seconds,q));
     if(s.some(v=>v!==1)) tracks.push(new T.VectorKeyframeTrack(b.name+'.scale',seconds,s));
   }
-  return new T.AnimationClip({steps:'Ferry_12',roll:'Roll_240ms',glide:'Ink_Glide'}[clip],-1,tracks);
+  return new T.AnimationClip(clip,-1,tracks);
 }
-const animations=[
-  bake('steps',Array.from({length:97},(_,i)=>i*1000/48)),
-  bake('roll',[...new Set([...Array.from({length:49},(_,i)=>i*5),...rollMotion.map(k=>k.at)])].sort((a,b)=>a-b)),
-  bake('glide',Array.from({length:141},(_,i)=>i*10)),
-];
-pose(new Wayfarer(),'steps',0);
+const animations=clips.map(({name,end})=>bake(name,Array.from({length:end/10+1},(_,i)=>i*10)));
+pose(new Wayfarer(),'Bind',0);
 const glb=await new GLTFExporter().parseAsync(scene,{binary:true,animations,trs:true});
 if(!process.argv.includes('--export-only')) {
-  // Load the bytes back through an independent import path and exercise every
-  // animation at the source marks, including the two half-tick roll keys.
+  // Load the bytes back through an independent import path and exercise every animation at 10 ms resolution.
   const loaded=await new GLTFLoader().parseAsync(glb,'');
   const model=loaded.scene.getObjectByName('SJ08');
   assert.equal(model.skeleton.bones.length,bones.length);
@@ -181,25 +166,26 @@ if(!process.argv.includes('--export-only')) {
   assert.equal(tint.material.transparent,true);
   assert.equal(tint.geometry.attributes.color.itemSize,4);
   assert.equal(tint.skeleton.bones[0],model.skeleton.bones[0]);
-  assert.equal(loaded.animations.length,3);
+  assert.equal(loaded.animations.length,clips.length);
   const mixer=new T.AnimationMixer(loaded.scene);
   for(const [i,clip] of loaded.animations.entries()) {
-    assert.ok(Math.abs(clip.duration-[2,.24,1.4][i])<1e-5);
+    assert.ok(Math.abs(clip.duration-clips[i].end/1000)<1e-5);
     mixer.stopAllAction();
     const action=mixer.clipAction(clip);
     action.setLoop(T.LoopOnce,1);
     action.clampWhenFinished=true;
     action.play();
     const expected=new Wayfarer();
-    const times=i===0?steps.map(k=>k.at*1000/24):(i===1?rollMotion:glideKeys).map(k=>k.at);
+    const times=Array.from({length:clips[i].end/10+1},(_,n)=>n*10);
     for(const ms of times){
       mixer.setTime(ms/1000);
       loaded.scene.updateMatrixWorld(true);
-      const sample=expected.study(ms,['steps','roll','glide'][i]);
+      const sample=expected.study(ms,clips[i].name);
       for(const [j,b] of joints.entries()){
         const p=loaded.scene.getObjectByName(b.name).getWorldPosition(new T.Vector3());
         assert.ok(p.distanceTo(new T.Vector3(...sample[j].transform.p))<1e-4,b.name+' @ '+ms);
       }
+      if(ms%100!==0)continue;
       model.computeBoundingBox();
       assert.ok(Number.isFinite(model.boundingBox.max.y));
     }
@@ -212,6 +198,7 @@ const {outputFiles}=await build({entryPoints:['tools/inspect.mjs'],tsconfig:'tsc
 const license=await readFile('node_modules/three/LICENSE','utf8');
 const page=(await readFile('tools/inspect.html','utf8')).replaceAll('\r','')
   .replace('{{version}}',JSON.parse(await readFile('package.json','utf8')).version)
+  .replace('{{bones}}',bones.length)
   .replace('{{count}}',triangles.toLocaleString('en-US'))
   .replace('application/octet-stream">',()=> 'application/octet-stream">'+Buffer.from(glb).toString('base64'))
   .replace('<script id="app"></script>',()=> '<!-- Three.js\n'+license+' -->\n<script>'+

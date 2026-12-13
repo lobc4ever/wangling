@@ -11,8 +11,11 @@ import type { CourtyardRun } from '../game/controls.ts';
 import { ELEVATION, HEIGHT, METRE, portrait, safePortrait, WIDTH } from '../game/field.ts';
 import type { Point } from '../game/field.ts';
 import type { Painting } from '../game/overlay.ts';
+import { Wayfarer } from '../game/wayfarer.ts';
+import { trailingInk } from '../game/brush.ts';
+import { groundArt, sheet } from '../game/terrain.ts';
 import { landscape } from '../game/scenery.ts';
-import { atlasMotion, castOnScreen, heroPose } from '../game/pose.ts';
+import { atlasMotion, castOnScreen } from '../game/pose.ts';
 import type { Pose } from '../game/pose.ts';
 import { isAtlasEnemy } from '../game/waves.ts';
 import type { ClassicEnemy, EnemyKind } from '../game/waves.ts';
@@ -106,18 +109,18 @@ class GraphicsPainting implements Painting {
 }
 
 // Dedicated passes ensure that even tall foreground branches never occlude a live actor.
-const SCENERY = 1 << 11, WASH = 1 << 12;
+const WASH = 1 << 12;
 function rig(node: Node, size = 1) {
   const bone = (key: string) => node.getChildByName(key);
   const arm = bone('RightArm');
-  const carried = bone('Sabre') ?? bone('Rust') ?? bone('Standard') ?? bone('MoonEdge');
+  const carried = bone('Rust') ?? bone('Standard') ?? bone('MoonEdge');
   if (arm && carried) {
     const offset = Vec3.subtract(new Vec3(), carried.position, arm.position);
     carried.setParent(arm);
     carried.setPosition(offset);
   }
   return { node, arm, right: bone('RightLeg'), left: bone('LeftLeg'), off: bone('LeftArm'),
-    cloth: bone('Scarf') ?? bone('Cape'), size: node.scale.x * size };
+    cloth: bone('Cape'), size: node.scale.x * size };
 }
 
 function pose(parts: ReturnType<typeof rig>, pos: Point, facing: Point, m: Pose) {
@@ -149,13 +152,16 @@ export class CourtyardEntry extends Component {
   private boardFrame?: SpriteFrame;
   private refresh = 0;
   private network = (event: { isConnected: boolean }) => { if (event.isConnected) this.journey.online(); };
-  private hero!: ReturnType<typeof rig>;
-  private backgroundCamera!: Camera;
+  private hero = new Wayfarer();
+  private figure!: InkRenderer;
   private washCamera!: Camera;
   private washNode!: Node;
   private wash!: GraphicsPainting;
+  private terrain!: Node;
+  private paper?: Texture2D;
+  private groundFrame?: SpriteFrame;
+  private model = '';
   private templates!: Record<ClassicEnemy, Node>;
-  private ground: Node[] = [];
   private actors!: Node;
   private hudNode!: Node;
   private displayNode!: Node;
@@ -173,43 +179,30 @@ export class CourtyardEntry extends Component {
 
   onLoad() {
     const scene = this.node.scene!;
-    const hero = scene.getChildByName('Wayfarer');
     const soldier = scene.getChildByName('Skull');
     const spear = scene.getChildByName('Sentinel');
     const general = scene.getChildByName('Marshal');
     const camera = this.getComponent(Camera);
-    if (!hero || !soldier || !spear || !general || !camera) throw new Error('请重新组装首卷工程。');
-    this.hero = rig(hero, 1.29);
-    const contact = hero.getChildByName('Contact');
-    if (contact) contact.active = false;
+    if (!soldier || !spear || !general || !camera) throw new Error('请重新组装首卷工程。');
+    const player = new Node('行者');
+    scene.addChild(player);
+    this.figure = new InkRenderer(player);
     this.templates = { soldier, spear, general };
-    this.ground = scene.children.filter(child => /^Stage0[1-5]$/.test(child.name));
     this.battleCamera = camera;
     camera.projection = Camera.ProjectionType.ORTHO;
     camera.orthoHeight = HEIGHT / (2 * METRE);
-    camera.visibility &= ~(Layers.Enum.UI_2D | SCENERY | WASH);
-    const assignLayer = (node: Node) => {
-      node.layer = SCENERY;
-      node.children.forEach(assignLayer);
-    };
-    this.ground.forEach(assignLayer);
-    const pass = (name: string, mask: number, priority: number, height: number) => {
-      const node = new Node(name);
-      scene.addChild(node);
-      const c = node.addComponent(Camera);
-      c.projection = Camera.ProjectionType.ORTHO;
-      c.orthoHeight = height;
-      c.visibility = mask;
-      c.priority = priority;
-      c.clearFlags = Camera.ClearFlag.DEPTH_ONLY;
-      return c;
-    };
-    this.backgroundCamera = pass('山水', SCENERY, -5, camera.orthoHeight);
-    this.backgroundCamera.clearColor = color('#acbcb6');
-    this.backgroundCamera.clearFlags = Camera.ClearFlag.SOLID_COLOR;
+    camera.visibility &= ~(Layers.Enum.UI_2D | WASH);
+    const washLens = new Node('设色');
+    scene.addChild(washLens);
+    this.washCamera = washLens.addComponent(Camera);
+    this.washCamera.projection = Camera.ProjectionType.ORTHO;
+    this.washCamera.orthoHeight = HEIGHT/2;
+    this.washCamera.visibility = WASH;
+    this.washCamera.priority = -2;
+    this.washCamera.clearColor = color(sheet.mist);
+    this.washCamera.clearFlags = Camera.ClearFlag.SOLID_COLOR;
     camera.priority = 0;
     camera.clearFlags = Camera.ClearFlag.DEPTH_ONLY;
-    this.washCamera = pass('设色', WASH, -2, HEIGHT / 2);
     this.washCamera.node.setPosition(0, 0, 12);
     this.washNode = new Node('景深');
     this.washNode.layer = WASH;
@@ -219,6 +212,13 @@ export class CourtyardEntry extends Component {
     washCanvas.cameraComponent = this.washCamera;
     scene.addChild(this.washNode);
     this.washNode.setPosition(0, 0, 0);
+    const slope = new Node('地平面');
+    slope.layer = WASH;
+    slope.parent = this.washNode;
+    slope.setScale(1, Math.sin(ELEVATION), 1);
+    this.terrain = new Node('地貌');
+    this.terrain.layer = WASH;
+    this.terrain.parent = slope;
     this.wash = new GraphicsPainting(this.washNode);
     for (const child of scene.children) {
       if (/^(?:Skull|Sentinel|Marshal)(?:_\d+)?$/.test(child.name)) child.active = false;
@@ -284,10 +284,13 @@ export class CourtyardEntry extends Component {
   onDestroy() {
     for (const unit of this.units.values()) unit.ink?.dispose();
     for (const units of this.pool.values()) for (const unit of units) unit.ink?.dispose();
+    this.paper?.destroy();
+    this.groundFrame?.destroy();
+    this.figure?.dispose();
     this.journey.dispose();
     this.boardFrame?.destroy();
     this.texture?.destroy();
-    for (const node of [this.hudNode, this.actors, this.displayNode, this.barsNode, this.backgroundCamera?.node, this.washCamera?.node, this.washNode]) {
+    for (const node of [this.hudNode, this.actors, this.displayNode, this.barsNode, this.washCamera?.node, this.washNode]) {
       if (node?.isValid) node.destroy();
     }
   }
@@ -361,7 +364,6 @@ export class CourtyardEntry extends Component {
     const rect = new Rect(left / width, (height - top - HEIGHT * scale) / height, WIDTH * scale / width, HEIGHT * scale / height);
     this.battleCamera.rect = rect;
     this.displayCamera.rect = rect.clone();
-    this.backgroundCamera.rect = rect.clone();
     this.washCamera.rect = rect.clone();
   }
 
@@ -399,6 +401,36 @@ export class CourtyardEntry extends Component {
     }
   }
 
+  private drawTerrain() {
+    const { battle: {stage}, camera } = this.run;
+    if (stage.model !== this.model) {
+      this.model = stage.model;
+      try {
+        const canvas = document.createElement('canvas');
+        groundArt(canvas,stage);
+        if (!this.paper) {
+          this.paper = new Texture2D();
+          this.paper.reset({ width: canvas.width, height: canvas.height });
+          this.groundFrame = new SpriteFrame();
+          this.groundFrame.texture = this.paper;
+          const sprite = this.terrain.addComponent(Sprite);
+          sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+          sprite.spriteFrame = this.groundFrame;
+          this.terrain.getComponent(UITransform)!.setContentSize(sheet.width*METRE,sheet.height*METRE);
+        }
+        this.paper.uploadData(canvas);
+        canvas.width = canvas.height = 1;
+        this.terrain.active = true;
+      } catch (error) {
+        this.terrain.active = false;
+        console.warn('无法创建地貌画布，使用简化地面',error);
+      }
+    }
+    const origin = camera.project({x:0,z:sheet.z});
+    this.terrain.setPosition(origin.x-WIDTH/2,(HEIGHT/2-origin.y)/Math.sin(ELEVATION),0);
+    this.terrain.setRotationFromEuler(0,0,-camera.yaw*toDegrees);
+  }
+
   private render() {
     const b = this.run.battle;
     const { back, focus } = this.run.camera;
@@ -406,17 +438,21 @@ export class CourtyardEntry extends Component {
       Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
     this.aim.set(focus.x, 0, focus.z);
     this.node.lookAt(this.aim);
-    this.backgroundCamera.node.setPosition(this.node.position);
-    this.backgroundCamera.node.setRotation(this.node.rotation);
-    const motion = heroPose(b, this.run.swipe);
-    pose(this.hero, b.player, motion.facing, motion);
+    this.figure.show(this.hero.sample(b, this.run.swipe));
+    this.drawTerrain();
     this.wash.begin();
+    if (!this.terrain.active) {
+      const slab = (b: typeof this.run.battle.stage.bounds, ink:string) => {
+        this.wash.polygon([{x:b.left,z:b.north},{x:b.right,z:b.north},{x:b.right,z:b.south},{x:b.left,z:b.south}]
+          .map(v=>this.run.camera.project(v)),ink);
+      };
+      slab(b.stage.bounds,'#bcc8b1');
+      for (const obstacle of b.stage.obstacles) slab(obstacle,'#43382b');
+    }
     landscape(this.wash, this.run);
+    trailingInk(this.wash, this.run, this.hero.history);
     this.wash.end();
 
-    if (b !== this.previous) {
-      for (const ground of this.ground) ground.active = ground.name === b.stage.model;
-    }
     const cast = castOnScreen(b, this.run.reducedEffects);
     const visible = new Set(cast.map(item => item.enemy.id));
     for (const [id, unit] of this.units) {

@@ -34,7 +34,7 @@ for (const path of readdirSync(dir, { recursive:true }).map(p => p.replaceAll('\
     meshes++;
   }
 }
-assert.equal(meshes,74);
+assert.equal(meshes,25);
 assert.equal(Object.keys(sizes).length, packages.length + 1);
 assert.ok(Math.max(...Object.values(sizes)) <= 4 * 1024 ** 2);
 for (const pack of packages) assert.ok(file(pack.root+'game.js'));

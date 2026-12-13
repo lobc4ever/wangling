@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 
 const [ffmpeg,font,before,after,output]=process.argv.slice(2);
 if(!output) throw Error('需要 ffmpeg、中文字体、旧版和新版逐帧目录及输出视频名');
-const wash=process.argv.includes('--wash');
+const particles=process.argv.includes('--particles');
+const wash=particles||process.argv.includes('--wash');
 const log=wash?'events.json':'steps.json';
 assert.deepEqual(readFileSync(join(before,log)),readFileSync(join(after,log)));
 const frames=[], cues=[];
@@ -17,7 +18,24 @@ function add(from,to,step,repeat,caption,focus,mode='t') {
     for(let i=0;i<repeat;i++) frames.push(mode+t);
   cues.push({start,end:frames.length-1,caption,focus});
 }
-if(wash){
+if(particles){
+  const shot=(mode,from,to,speed,label,note)=>add(from,to,20,speed,
+    (speed===1?'原速':'1/'+speed+' 速')+'    /    '+label,note,mode);
+  shot('run',0,1780,1,'掠步与回身','看右侧衣摆和袖口');
+  shot('swipe',800,1780,1,'弦月','弧尾甩墨');
+  shot('charge',800,1780,1,'满蓄斩','墨滴散开后落地');
+  shot('run',260,420,3,'掠步','后摆带起细小墨点');
+  shot('run',440,820,4,'回身','身体折返，先前的墨滴继续飞');
+  shot('run',1260,1440,4,'贴地翻滚','袖口随肩翻过，甩出碎墨');
+  shot('run',1460,1780,4,'落脚接跑','人已跑开，墨迹留在原处');
+  shot('swipe',900,980,4,'弦月','抬手');
+  shot('swipe',1000,1160,10,'弧尾出墨','白锋位置不变，墨滴沿弧线甩出');
+  shot('swipe',1180,1380,6,'收锋','主墨弧退去，飞墨越过弧边');
+  shot('swipe',1400,1780,3,'落墨','墨心先落，淡边向外晕开');
+  shot('charge',940,1140,6,'满蓄斩','从三段环形笔锋带出墨滴');
+  shot('charge',1160,1320,7,'散墨','留意左右两侧与脚下的碎墨');
+  shot('charge',1340,1780,3,'余墨','地面墨色逐渐消退');
+}else if(wash){
   const shot=(mode,from,to,speed,label,note)=>add(from,to,20,speed,
     (speed===1?'原速':'1/'+speed+' 速')+'    /    '+label,note,mode);
   shot('run',0,1780,1,'身法','同一机位，人物宽高缩至原来的 70%');
@@ -66,10 +84,10 @@ const normalise=wash?'scale=624:-2:flags=lanczos,crop=624:512,setsar=1,':'';
 const filters=[
   '[0:v]'+normalise+'settb=1/50,setpts=N,pad=656:512:0:0:'+paper+'[left];[1:v]'+normalise+'settb=1/50,setpts=N[right];'+
     '[left][right]hstack,pad=1344:768:32:120:'+paper,
-  line(wash?'无面行者    /    身法与墨色':'无面行者    /    俯视对照',32,20,32),
+  line(particles?'无面行者    /    轮廓飞墨':wash?'无面行者    /    身法与墨色':'无面行者    /    俯视对照',32,20,32),
   line('SJ-08      松江古渡     ·     同一组点按与机位',884,29,21),
-  line(wash?'旧版    v0.8.0-rc.1':'旧版    v0.7.0-rc.1',32,75,25),
-  line(wash?'新版    v0.8.0-rc.2':'新版    v0.8.0-rc.1',688,75,25,red),
+  line(particles?'旧版    v0.8.0-rc.2':wash?'旧版    v0.8.0-rc.1':'旧版    v0.7.0-rc.1',32,75,25),
+  line(particles?'粒子版    v0.8.0-rc.3':wash?'新版    v0.8.0-rc.2':'新版    v0.8.0-rc.1',688,75,25,red),
   'drawbox=x=32:y=111:w=624:h=3:color='+black+':t=fill',
   'drawbox=x=688:y=111:w=624:h=3:color='+red+':t=fill',
   ...cues.flatMap(({start,end,caption,focus})=>{

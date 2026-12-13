@@ -145,7 +145,7 @@ try {
     assert.equal(await evalPage("performance.getEntriesByType('resource').filter(e=>/^https?:/.test(e.name)).length"),0);
     assert.deepEqual(errors,[]);
     console.log('Standalone HTML: file open, start, touch, battle clock, pause, zero HTTP assets.');
-  } else if (process.env.YANJIN_CAPTURE==='wash') {
+  } else if (['wash','particles'].includes(process.env.YANJIN_CAPTURE)) {
     const {captureWash}=await import('./capture-wash.mjs');
     await captureWash({send,evalPage,screenshots});
     assert.deepEqual(errors,[]);

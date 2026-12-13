@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 // go through the normal input API. No edits to the units or actor transforms.
 export async function captureWash({send,evalPage,screenshots}) {
   const film=!!process.env.YANJIN_FILM;
+  const particles=process.env.YANJIN_CAPTURE==='particles';
   const log=[];
   const marks={
     run:[0,180,340,420,500,600,680,800,980,1260,1360,1400,1460,1500,1560,1660],
@@ -14,7 +15,7 @@ export async function captureWash({send,evalPage,screenshots}) {
   };
   await send('Emulation.setDeviceMetricsOverride',{width:360,height:640,deviceScaleFactor:2,mobile:true});
   for(const mode of Object.keys(marks)){
-    for(let t=0;t<=(mode==='run'?1800:1400);t+=10){
+    for(let t=0;t<=(mode==='run'||particles?1800:1400);t+=10){
       const row=await evalPage(`(async()=>{
         const r=replay.run, t=${t}, mode='${mode}';
         if(!t) r.restart(); else r.update(10);
@@ -36,13 +37,15 @@ export async function captureWash({send,evalPage,screenshots}) {
       })()`);
       assert.equal(row.ms,t);
       log.push(row);
-      if(!marks[mode].includes(t) && !(film && t%20===0 && (mode==='run'||t>=800))) continue;
+      const detail=particles && [700,1120,1180,1220,1320,1440,1540,1660,1800].includes(t);
+      if(!marks[mode].includes(t) && !detail && !(film && t%20===0 && (mode==='run'||t>=800))) continue;
       async function take(name,clip){
         const {data}=await send('Page.captureScreenshot',{format:'png',fromSurface:true,clip});
         await writeFile(join(screenshots,name+'.png'),Buffer.from(data,'base64'));
       }
       await take(mode+t,{x:64,y:240,width:232,height:192,scale:1});
-      if([420,600,1040,1460].includes(t)) await take(mode+t+'-view');
+      if([420,600,1040,1460].includes(t) || (particles && [700,1120,1220,1320,1540].includes(t)))
+        await take(mode+t+'-view');
     }
   }
   const sample=(mode,ms)=>log.find(h=>h.mode===mode&&h.ms===ms);

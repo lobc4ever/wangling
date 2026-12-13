@@ -117,21 +117,6 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
         stroke(15,curve(attached(now.sleeve),point(.86,.18,.71),point(1.25,-.14,1.19),point(1.96,.29,.85+swing)),2.1*pace*draw,5);
         stroke(14,curve(attached(now.waist),point(.78,.24,.14),point(1.47,0,.17),point(2.22,.1,.56)),1.43*pace*draw);
       }
-      // Small tapered flecks tear off the rear boot at steady time intervals.
-      for(let t=0;t<6;t++) {
-        const mark=Math.floor(ms/45)*45-t*45;
-        const s=history.find(h=>h.ms<=mark);
-        if(!s || s.pace<.2 || s.roll<200) continue;
-        const q=sampleAt(s,s.soles.reduce((a,b)=>
-          (a[0]-b[0])*Math.sin(s.yaw)+(a[2]-b[2])*Math.cos(s.yaw)<0?a:b));
-        const life=(ms-mark)/285;
-        const r=(1-life)*1.05;
-        const x=q.x+Math.sin(mark*.198)*3, y=q.y+Math.cos(mark*.228)*1.7;
-        const angle=run.camera.yaw+Math.PI/2-s.yaw;
-        const dir={x:Math.cos(angle),y:Math.sin(angle)}, n={x:-dir.y,y:dir.x};
-        const tip=off({x,y},dir,-life*14);
-        p.polygon?.([off(tip,dir,-4*r),off(tip,n,r),off(tip,dir,1.4*r),off(tip,n,-r)],black);
-      }
     }
     if(rolling) {
       const t=roll/240;
@@ -159,7 +144,6 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
       const foot=sampleAt(s,s.contact), back=sampleAt(s,[s.contact[0]-Math.sin(s.yaw),0,s.contact[2]-Math.cos(s.yaw)]);
       const t=(ms-s.ms)/210;
       soak(p,foot,9,t,1,1.18,.43);
-      spatter(p,foot,Math.atan2(back.y-foot.y,back.x-foot.x),.16+.84*t,9,18,black);
       stroke(8,u=>mix(foot,back,u),2.8*(1-t));
     }
   }

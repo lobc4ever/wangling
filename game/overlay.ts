@@ -1,5 +1,6 @@
 import { brush, spatter } from './brush.ts';
 import { wetStroke, soak, tint } from './wash.ts';
+import { ringArc, sweepArc } from './ink-particles.ts';
 import { CRESCENT_DEGREES, markHeight, warningsFor } from './battle.ts';
 import type { Effect, Enemy, Warning } from './battle.ts';
 import { CARDS, linked, ORDERS, PAIRS } from './cards.ts';
@@ -121,10 +122,8 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
     return;
   }
   if (e.kind === 'auto' || e.kind === 'crescent' || e.kind === 'return') {
-    const sweep = Math.PI * (e.degrees ?? CRESCENT_DEGREES) / 180;
-    const reverse = e.beat === 1 || e.kind === 'return';
-    const start = e.angle + (reverse ? 0.5 : -0.5) * sweep;
-    const points = arc(run,e.pos,e.radius,start,(reverse ? -1 : 1)*sweep);
+    const {start,sweep}=sweepArc(e);
+    const points = arc(run,e.pos,e.radius,start,sweep);
     // Complete hit boundary at contact. Erase the trailing end, never grow into range.
     // The keyline retains the measured collision arc. The ink flows inward
     // and loses its edge before the finer drops disappear.
@@ -148,20 +147,6 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
         // separates into a few short broken bristles.
         const streak=belly.slice(1,-1);
         brush(p,streak,width*.18*(1-t),tint('#fefdf8',.94*(1-t)),tint('#afb9bb',.66*(1-t)),3);
-        // Residual beads break away from the stroke along its tangent.
-        for(let i=3;i<shown.length-1;i+=4) {
-          const q=shown[i], r=shown[i+1];
-          const d=Math.hypot(q.x-r.x,q.y-r.y)||1;
-          for(let k=0;k<3;k++) {
-            const velocity=(1+Math.cos((tail+i)*17+k*5)*0.54)*(5+16*t);
-            const x=q.x+((r.x-q.x)*velocity-(r.y-q.y)*(k-1)*6)/d;
-            const y=q.y+((r.y-q.y)*velocity+(r.x-q.x)*(k-1)*6)/d;
-            const size=(0.55+0.41*k)*(1-t);
-            p.rect({x:x-size,y:y-size,w:size*2,h:size*2},k===1?ivory:'#0d2224cd',size);
-          }
-        }
-        const a=shown[shown.length-2], end=shown[shown.length-1];
-        spatter(p,end,Math.atan2(end.y-a.y,end.x-a.x),t,2,heavy ? 46:28);
       }
     }
     return;
@@ -186,10 +171,9 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
     if (solid && e.kind !== 'echo') {
       const lobes=e.kind==='shock'?5:3;
       for(let k=0;k<lobes;k++) {
-        const a=(k/lobes+t*0.12)*Math.PI*2;
-        const curl=arc(run,e.pos,e.radius*(0.87-0.07*(k%2)),a,Math.PI*2.13/lobes);
+        const {radius,start,sweep}=ringArc(e,k,t);
+        const curl=arc(run,e.pos,radius,start,sweep);
         wetStroke(p,curl,heavy?15:10,t,k,.95);
-        spatter(p,curl[19],a+run.camera.yaw+1.4,t,k,34);
       }
       const radius = e.radius * (0.6 + t*0.4);
       p.path(arc(run,e.pos,radius),tint('#19252b',.43*(1-t)),2.7*(1-t),true);

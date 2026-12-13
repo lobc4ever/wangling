@@ -5,6 +5,7 @@ import { ELEVATION, HEIGHT, METRE, WIDTH } from '../../game/field.ts';
 import type { Point } from '../../game/field.ts';
 import { modelWash, presentation, Wayfarer } from '../../game/wayfarer.ts';
 import { trailingInk } from '../../game/brush.ts';
+import { InkParticles } from '../../game/ink-particles.ts';
 import { groundArt, sheet } from '../../game/terrain.ts';
 import { landscape } from '../../game/scenery.ts';
 import { atlasMotion, castOnScreen } from '../../game/pose.ts';
@@ -130,6 +131,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
     : { soldier: 0.79, spear: 1.22, general: 1.63 };
   let visibleGround = '';
   const hero = new Wayfarer(), player = new T.Group(), bloom=new T.Group();
+  const particles = new InkParticles();
   scene.add(player,bloom);
   const enemies = new Map<number, Unit>();
   const pool = new Map<EnemyKind, Unit[]>();
@@ -250,6 +252,8 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
         text() {},
       };
       landscape(paint,run);
+      particles.update(run,body,hero.history[0]);
+      particles.paint(paint,run.camera);
       trailingInk(paint,run,hero.history);
       washMap.needsUpdate = true;
       renderer.clear();

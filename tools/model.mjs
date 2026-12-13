@@ -189,6 +189,7 @@ const {outputFiles}=await build({entryPoints:['tools/inspect.mjs'],tsconfig:'tsc
   format:'iife',write:false,target:'es2022',minify:true,legalComments:'inline'});
 const license=await readFile('node_modules/three/LICENSE','utf8');
 const page=(await readFile('tools/inspect.html','utf8')).replaceAll('\r','')
+  .replace('{{version}}',JSON.parse(await readFile('package.json','utf8')).version)
   .replace('{{count}}',triangles.toLocaleString('en-US'))
   .replace('application/octet-stream">',()=> 'application/octet-stream">'+Buffer.from(glb).toString('base64'))
   .replace('<script id="app"></script>',()=> '<!-- Three.js\n'+license+' -->\n<script>'+

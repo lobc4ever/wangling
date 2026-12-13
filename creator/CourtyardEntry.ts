@@ -13,6 +13,7 @@ import type { Point } from '../game/field.ts';
 import type { Painting } from '../game/overlay.ts';
 import { modelWash, presentation, Wayfarer } from '../game/wayfarer.ts';
 import { trailingInk } from '../game/brush.ts';
+import { InkParticles } from '../game/ink-particles.ts';
 import { groundArt, sheet } from '../game/terrain.ts';
 import { landscape } from '../game/scenery.ts';
 import { atlasMotion, castOnScreen } from '../game/pose.ts';
@@ -153,6 +154,7 @@ export class CourtyardEntry extends Component {
   private refresh = 0;
   private network = (event: { isConnected: boolean }) => { if (event.isConnected) this.journey.online(); };
   private hero = new Wayfarer();
+  private particles = new InkParticles();
   private figure!: InkRenderer;
   private bloom!: InkRenderer;
   private washCamera!: Camera;
@@ -455,6 +457,8 @@ export class CourtyardEntry extends Component {
       for (const obstacle of b.stage.obstacles) slab(obstacle,'#43382b');
     }
     landscape(this.wash, this.run);
+    this.particles.update(this.run,body,this.hero.history[0]);
+    this.particles.paint(this.wash,this.run.camera);
     trailingInk(this.wash, this.run, this.hero.history);
     this.wash.end();
 

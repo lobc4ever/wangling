@@ -60,6 +60,21 @@ export class Draft {
   get options() { return this.locked; }
   get nextOrders() { return this.orders; }
 
+  snapshot() {
+    return { stars: this.stars, misses: this.misses, offers: this.offers, locked: this.locked, orders: this.orders };
+  }
+
+  restore(data: ReturnType<Draft['snapshot']>) {
+    if (CARD_IDS.some(id => !Number.isInteger(data.stars[id]) || data.stars[id] < 0 || data.stars[id] > 5) ||
+        (data.locked && (data.locked.length !== 3 || data.locked.some(pick => pick.kind === 'card'
+          ? pick.rank !== data.stars[pick.id] + 1 : !ORDER_IDS.includes(pick.id))))) throw Error('牌面不匹配');
+    this.stars = Object.freeze(data.stars);
+    this.misses = data.misses;
+    this.offers = data.offers;
+    this.locked = data.locked && Object.freeze(data.locked.map(pick => Object.freeze(pick)));
+    this.orders = Object.freeze(data.orders);
+  }
+
   open(): readonly Pick[] {
     if (this.locked) return this.locked;
     const available = CARD_IDS.filter(id => this.stars[id] < 5);

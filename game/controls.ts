@@ -1,11 +1,11 @@
-import type { BattleResult } from './battle.ts';
+import type { BattleResult, Signal } from './battle.ts';
 import { CourtyardBattle, markHeight } from './battle.ts';
 import { Draft, linked, PAIRS } from './cards.ts';
 import type { Pick, Random } from './cards.ts';
 import type { ScoreParts } from './score.ts';
 import { CAMPAIGN, endlessStage } from './waves.ts';
 import type { Stage } from './waves.ts';
-import { clamp, FollowCamera, HEIGHT, WIDTH } from './field.ts';
+import { add, clamp, FollowCamera, HEIGHT, WIDTH, METRE } from './field.ts';
 import type { ScreenPoint } from './field.ts';
 
 export interface Box { x: number; y: number; w: number; h: number }
@@ -20,8 +20,11 @@ const draftButtons = ['pick1', 'pick2', 'pick3'] as const;
 export type Button = 'turn' | 'execute' | 'shock' | 'pause' | 'primary' | typeof draftButtons[number];
 export interface RunResult extends BattleResult { stages: readonly BattleResult[] }
 export interface RunEvents {
+  onSignal?: Signal;
   onDraft?: (offer: readonly Pick[]) => void;
   onFinish?: (result: RunResult) => void;
+  onDown?: () => void;
+  onCheckpoint?: () => void;
 }
 const buttons: [Button, Box][] = [
   ['turn', turnBox], ['execute', executeBox], ['shock', shockBox], ['pause', pauseBox],
@@ -52,6 +55,8 @@ export class CourtyardRun {
   pendingLink = '';
   reviveUsed = false;
   private completedScore = 0;
+  leftHanded = false;
+  reducedEffects = false;
   private stageIndex = 0;
 
   private readonly onResult?: (result: BattleResult) => void;
@@ -70,20 +75,85 @@ export class CourtyardRun {
     this.camera.follow(this.battle.player);
   }
 
+  get swipe() {
+    const c = this.contact;
+    if (c?.type === 'swipe' && !this.battle.remaining('crescent')) {
+      return this.camera.groundDirection(c.swipeEnd.x - c.first.x, c.swipeEnd.y - c.first.y);
+    }
+  }
   get offer() { return this.draft.options; }
+  get down() { return this.battle.phase === 'lost' && !this.summary; }
+  get actionBoxes() {
+    return this.leftHanded ? { execute: pauseBox, pause: executeBox } : { execute: executeBox, pause: pauseBox };
+  }
+  snapshot() {
+    return { stageIndex: this.stageIndex, records: this.records, draft: this.draft.snapshot(),
+      selected: this.selected, reviveUsed: this.reviveUsed, yaw: this.camera.yaw, battle: this.battle.snapshot(),
+      notice: this.notice, noticeUntil: this.noticeUntil, pendingLink: this.pendingLink };
+  }
+
+  restore(saved: ReturnType<CourtyardRun['snapshot']>) {
+    if (!Number.isSafeInteger(saved.stageIndex) || saved.stageIndex < 0 ||
+        (!this.stages[saved.stageIndex] && this.stages !== CAMPAIGN) || typeof saved.reviveUsed !== 'boolean' ||
+        (saved.reviveUsed && saved.battle.phase === 'lost') ||
+        (saved.battle.phase === 'won') !== !!saved.draft.locked ||
+        saved.records.length !== saved.stageIndex + Number(!!saved.draft.locked)) throw Error('进度不匹配');
+    this.cancel();
+    this.summary = null;
+    this.stageIndex = saved.stageIndex;
+    this.records = saved.records;
+    this.draft.restore(saved.draft);
+    this.selected = saved.selected;
+    this.reviveUsed = saved.reviveUsed;
+    this.completedScore = saved.records.slice(0, saved.stageIndex).reduce((sum, stage) => sum + stage.total, 0);
+    this.notice = saved.notice;
+    this.noticeUntil = saved.noticeUntil;
+    this.pendingLink = saved.pendingLink;
+    this.battle = this.makeBattle();
+    this.battle.restore(saved.battle);
+    this.camera.yaw = saved.yaw;
+    this.camera.follow(this.battle.player);
+  }
+
+  revive() {
+    if (this.reviveUsed || !this.down || !this.battle.revive()) return false;
+    this.reviveUsed = true;
+    this.cancel();
+    this.events.onCheckpoint?.();
+    return true;
+  }
+
+  settleNow() {
+    if (this.summary || this.battle.phase === 'ready') return false;
+    this.background();
+    const last = this.battle.result ?? this.battle.readResult('lost');
+    if (!this.offer) {
+      this.records.push(last);
+      this.onResult?.(last);
+    }
+    this.finish(last);
+    return true;
+  }
   get ranks() { return this.draft.ranks; }
   get total() { return this.completedScore + this.battle.score.total; }
 
   private makeBattle() {
     return new CourtyardBattle(result => {
+      if (result.outcome === 'lost' && !this.reviveUsed && this.events.onDown) {
+        this.cancel();
+        this.events.onDown();
+        return;
+      }
       this.records.push(result);
       if (result.outcome === 'won') this.draft.open();
+      if (this.offer) this.events.onCheckpoint?.();
       this.onResult?.(result);
       if (result.outcome === 'lost') this.finish(result);
       else if (this.offer) this.events.onDraft?.(this.offer);
     }, {
+      signal: this.events.onSignal,
       stage: this.stages[this.stageIndex] ?? endlessStage(this.stageIndex + 1 - CAMPAIGN.length),
-      health: this.records.at(-1)?.health, rage: this.records.at(-1)?.rage,
+      health: this.records[this.records.length - 1]?.health, rage: this.records[this.records.length - 1]?.rage,
       ranks: this.draft.ranks, orders: this.draft.nextOrders,
     });
   }
@@ -113,7 +183,7 @@ export class CourtyardRun {
   // Keep the offer object as the claim token for async rewards and retries.
   claimOffer(offer: readonly Pick[], index: number | 'all') {
     const before = this.ranks;
-    if (this.battle.phase !== 'won' || !this.draft.claim(offer, index)) return false;
+    if (this.summary || this.battle.phase !== 'won' || !this.draft.claim(offer, index)) return false;
     this.pendingLink = PAIRS.filter(pair => !linked(before, pair) && linked(this.ranks, pair))
       .map(pair => pair.name + ' · ' + pair.hint).join(' / ');
     this.cancel();
@@ -128,6 +198,7 @@ export class CourtyardRun {
         this.notice = this.pendingLink;
         this.noticeUntil = 4500;
       }
+      this.events.onCheckpoint?.();
     }
     return true;
   }
@@ -157,6 +228,14 @@ export class CourtyardRun {
   update(ms: number) {
     this.battle.advance(clamp(ms, 0, 100));
     this.camera.follow(this.battle.player);
+    const a = this.battle.action;
+    if (!this.reducedEffects && a && (a.hold ?? 0) >= 45 && this.battle.ms - a.at < 90 &&
+        !this.battle.enemies.some(e => e.warning)) {
+      const amplitude = (a.kind === 'execute' || a.kind === 'shock' ? 3 : 2) / METRE;
+      const t = (this.battle.ms - a.at) / 90;
+      this.camera.focus = add(this.camera.focus,{x: Math.cos(a.angle),z: Math.sin(a.angle)},
+        amplitude * (1 - t) ** 2 * Math.cos(t * 5));
+    }
     if (this.battle.ms >= this.noticeUntil) this.notice = '';
     if (this.battle.phase !== 'battle') {
       if (this.contact && !this.contact.choice) this.cancel();
@@ -182,7 +261,11 @@ export class CourtyardRun {
   }
 
   private button(p: ScreenPoint) {
-    if (this.battle.phase === 'battle') return buttons.find(([, box]) => inside(p, box))?.[0] ?? null;
+    if (this.battle.phase === 'battle') {
+      const key = buttons.find(([, box]) => inside(p, box))?.[0];
+      if (this.leftHanded && (key === 'pause' || key === 'execute')) return key === 'pause' ? 'execute' : 'pause';
+      return key ?? null;
+    }
     if (this.offer) {
       const row = draftBoxes.findIndex(box => inside(p, box));
       if (row >= 0) return draftButtons[row];

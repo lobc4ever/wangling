@@ -5,6 +5,7 @@ import type { Enemy } from '../game/battle.ts';
 import { CARD_IDS, Draft, emptyRanks, seededRandom } from '../game/cards.ts';
 import type { Card, Order } from '../game/cards.ts';
 import { CourtyardRun } from '../game/controls.ts';
+import { Journey } from '../game/journey.ts';
 import type { RunResult } from '../game/controls.ts';
 import { add, delta, dot, length, unit } from '../game/field.ts';
 import type { Point } from '../game/field.ts';
@@ -284,6 +285,35 @@ test('normal action APIs clear all five maps, freeze each draft, carry run state
   assert.equal(run.total, 0);
   assert.equal(run.battle.health, 100);
   assert.ok(Object.values(run.ranks).every(rank => !rank));
+});
+
+test('five real stages with cold boots before and after every free pick produce the same results as uninterrupted play', t => {
+  let save = '', finishes = 0;
+  const load = () => new Journey({ read: () => save, write: s => { save = s; } },
+    { onFinish: () => finishes++ }, FIRST_VOLUME, 198);
+  const baseline = new CourtyardRun(undefined, seededRandom(198), {}, FIRST_VOLUME);
+  baseline.activate('primary');
+  let j = load();
+  for (const stage of FIRST_VOLUME) {
+    j.action('primary');
+    for (let i = 0; i < 30 && j.run.battle.phase === 'countdown'; i++) j.update(100);
+    assert.equal(j.run.battle.stage.number, stage.number);
+    play(j.run.battle);
+    play(baseline.battle);
+    assert.equal(j.run.battle.phase, 'won');
+    j = load();
+    assert.equal(j.hasSave, true);
+    assert.deepEqual(j.run.offer, baseline.offer);
+    assert.deepEqual(j.run.battle.result, baseline.battle.result);
+    j.action('primary'); j.action('pick1'); j.action('primary');
+    baseline.activate('pick1'); baseline.activate('primary');
+    if (stage.number < FIRST_VOLUME.length) j = load();
+  }
+  assert.equal(finishes, 1);
+  assert.deepEqual(j.run.summary, baseline.summary);
+  assert.equal(load().hasSave, false);
+  assert.equal(load().best?.total, baseline.summary!.total);
+  t.diagnostic('Restored total: ' + j.run.summary!.total + ', kills: ' + j.run.summary!.kills);
 });
 
 test('the general can fall first, with healing and stage score awarded exactly once at full clear', () => {

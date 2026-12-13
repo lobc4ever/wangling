@@ -242,8 +242,8 @@ test('a late roll against an actual warning gives one perfect counter and stacks
   foe.pos = add(b.player, { x: 0.85, z: 0 });
   foe.recovery = 0;
   b.advance(10);
-  assert.equal(foe.warning?.impact, 660);
-  b.advance(520);
+  assert.equal(foe.warning?.impact, 810);
+  b.advance(670);
   assert.ok(b.roll(add(b.player, { x: -3, z: 0 })));
   b.advance(240);
   assert.equal(b.health, 100);

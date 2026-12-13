@@ -14,7 +14,7 @@ function observe(run:CourtyardRun,hero:Wayfarer) {
   const b=run.battle;
   const before=JSON.stringify(run.snapshot());
   const parts=hero.sample(b,run.swipe);
-  assert.equal(parts.length,14);
+  assert.equal(parts.length,18);
   for(const {transform:{p,q,s}} of parts) {
     assert.ok([...p,...q,...s].every(Number.isFinite));
     assert.ok(Math.abs(Math.hypot(...q)-1)<1e-6);

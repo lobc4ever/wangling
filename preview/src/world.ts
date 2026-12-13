@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { CourtyardRun } from '../../game/controls.ts';
 import { ELEVATION, HEIGHT, METRE, WIDTH } from '../../game/field.ts';
 import type { Point } from '../../game/field.ts';
-import { Wayfarer } from '../../game/wayfarer.ts';
+import { presentation, Wayfarer } from '../../game/wayfarer.ts';
 import { trailingInk } from '../../game/brush.ts';
 import { groundArt, sheet } from '../../game/terrain.ts';
 import { landscape } from '../../game/scenery.ts';
@@ -112,7 +112,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
   let source = 'placeholder';
   const base = new URL('models/', document.baseURI);
   const modelNames = ['Skull', 'Sentinel', 'Marshal'];
-  try {
+  if (location.protocol !== 'file:') try {
     const manifest = await fetch(new URL('courtyard.json', base));
     const { assets } = await manifest.json();
     if (!Array.isArray(assets) || !modelNames.every(name => assets.includes(name + '.glb'))) {
@@ -180,6 +180,14 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
         width = pxWidth;
         height = pxHeight;
         renderer.setSize(width, height, false);
+        const detail=Math.min(6,Math.max(2,Math.ceil(width/WIDTH)));
+        if(paper.width!==WIDTH*detail) {
+          washMap.dispose();
+          paper.width=WIDTH*detail;
+          paper.height=HEIGHT*detail;
+          ctx.scale(detail,detail);
+          ctx.lineJoin='round';
+        }
       }
       const b = run.battle;
       if (visibleGround !== b.stage.model) {
@@ -192,7 +200,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       camera.position.set(focus.x + back.x * Math.cos(ELEVATION) * 38,
         Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
       camera.lookAt(focus.x, 0, focus.z);
-      drawParts(player,hero.sample(b,run.swipe));
+      drawParts(player,presentation(b.player,run.camera.yaw).parts(hero.sample(b,run.swipe)));
       const cast = castOnScreen(b,run.reducedEffects);
       const visible = new Set(cast.map(item=>item.enemy.id));
 

@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import { build, createServer, preview } from 'vite';
 
@@ -103,7 +104,8 @@ try {
   await send('Emulation.setTouchEmulationEnabled', { enabled: true });
   await send('Runtime.enable');
   const url = server.resolvedUrls.local[0];
-  await send('Page.navigate', { url: new URL('?seed=199', url).href });
+  const offline=process.env.YANJIN_CAPTURE==='offline';
+  await send('Page.navigate', { url: offline ? pathToFileURL(resolve('dist/Yanjin.html')).href : new URL('?seed=199', url).href });
   if (creator) {
     // Test harness stays outside both release packages.
     const bundle = await build({ configFile: false, logLevel: 'error', build: { write: false, lib: {
@@ -132,7 +134,22 @@ try {
     await until(() => evalPage("entry.run.battle.phase === 'battle'"));
     await capture('opening');
   }
-  if (process.env.YANJIN_CAPTURE==='banks' && creator) {
+  if (offline) {
+    await until(()=>evalPage("document.querySelector('#controls').dataset.phase==='battle'"));
+    await tap(298,367);
+    await tap(298,367);
+    await until(()=>evalPage("Number(document.querySelector('#controls').dataset.battleMs)>450"));
+    await capture('offline');
+    await tap(300,590);
+    await until(()=>evalPage("document.querySelector('#controls').dataset.phase==='paused'"));
+    assert.equal(await evalPage("performance.getEntriesByType('resource').filter(e=>/^https?:/.test(e.name)).length"),0);
+    assert.deepEqual(errors,[]);
+    console.log('Standalone HTML: file open, start, touch, battle clock, pause, zero HTTP assets.');
+  } else if (process.env.YANJIN_CAPTURE==='sj08') {
+    const { captureSteps } = await import('./capture-steps.mjs');
+    await captureSteps({send,evalPage,screenshots,creator});
+    assert.deepEqual(errors,[]);
+  } else if (process.env.YANJIN_CAPTURE==='banks' && creator) {
     // Inspect the movement limit under the actual camera in reduced-effects mode.
     const checks=[];
     for(let n=0;n<5;n++) {

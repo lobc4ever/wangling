@@ -11,7 +11,7 @@ import type { CourtyardRun } from '../game/controls.ts';
 import { ELEVATION, HEIGHT, METRE, portrait, safePortrait, WIDTH } from '../game/field.ts';
 import type { Point } from '../game/field.ts';
 import type { Painting } from '../game/overlay.ts';
-import { Wayfarer } from '../game/wayfarer.ts';
+import { presentation, Wayfarer } from '../game/wayfarer.ts';
 import { trailingInk } from '../game/brush.ts';
 import { groundArt, sheet } from '../game/terrain.ts';
 import { landscape } from '../game/scenery.ts';
@@ -438,7 +438,7 @@ export class CourtyardEntry extends Component {
       Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
     this.aim.set(focus.x, 0, focus.z);
     this.node.lookAt(this.aim);
-    this.figure.show(this.hero.sample(b, this.run.swipe));
+    this.figure.show(presentation(b.player,this.run.camera.yaw).parts(this.hero.sample(b,this.run.swipe)));
     this.drawTerrain();
     this.wash.begin();
     if (!this.terrain.active) {

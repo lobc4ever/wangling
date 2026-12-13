@@ -129,14 +129,13 @@ export function landscape(p: Painting, run: CourtyardRun) {
     p.rect({x:0,y:HEIGHT-h,w:WIDTH,h},shade+'05');
     for (const x of [0,WIDTH-4-i*6]) p.rect({x,y:0,w:4+i*6,h:HEIGHT},shade+'03');
   }
-  const shadow = (q: ScreenPoint, hero=false) => {
+  const shadow = (q: ScreenPoint) => {
     if (q.x < -30 || q.x > WIDTH+30 || q.y < 0 || q.y > HEIGHT+45) return;
-    const r = hero ? 24 : 18;
+    const r = 18;
     p.rect({x:q.x-r,y:q.y-r*1.45,w:2*r,h:2*r},light.slice(0,7)+'19',r);
     p.rect({x:q.x-r*0.8,y:q.y-r*1.3,w:r*1.6,h:r*1.6},light.slice(0,7)+'1b',r*0.8);
     p.rect({x:q.x-r*0.64,y:q.y-4,w:r*1.28,h:8},'#11252050',4);
     p.rect({x:q.x-7,y:q.y-2.2,w:14,h:4.4},'#0919176a',2);
   };
   for (const e of b.enemies) shadow(run.camera.project(e.pos));
-  shadow(run.camera.project(b.player),true);
 }

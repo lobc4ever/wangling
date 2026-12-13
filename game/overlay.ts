@@ -156,13 +156,7 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
     for (const k of [-1,1]) line([{x:q.x-22*k,y:q.y+16},{x:q.x+24*k,y:q.y-22}],4);
     return;
   }
-  if (e.kind === 'roll') {
-    if (age >= 240) return;
-    const behind = run.camera.project(e.pos,0.22), at = run.camera.project(run.battle.player,0.22);
-    brush(p,Array.from({length:9},(_,i)=>({x:behind.x+(at.x-behind.x)*i/8,
-      y:behind.y+(at.y-behind.y)*i/8})),7*(1-age/240),'#142a2c91','#f6fce0ad');
-    return;
-  }
+  if (e.kind === 'roll') return; // The rig now draws this below the actor.
   if (e.contacts) {
     line(arc(run,e.pos,e.radius),solid ? heavy ? 5.4 : 3.5 : 1.1, heavy ? bronze : ivory);
     if (solid && e.kind !== 'echo') {

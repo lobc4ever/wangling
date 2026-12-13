@@ -128,7 +128,7 @@ export function gait(distance:number) {
   return pose;
 }
 
-export function footwork(distance:number,pace:number,start:number,pivot:number,stop:number) {
+export function footwork(distance:number,pace:number,start:number,_pivot:number,stop:number) {
   const running=gait(distance);
   const rest=sampleKeys(steps,stop<520 ? 33+stop/52 : 42);
   let move=blend(rest,running,pace);
@@ -136,9 +136,6 @@ export function footwork(distance:number,pace:number,start:number,pivot:number,s
     const crouch=sampleKeys(steps,6+4*clamp(start/104,0,1));
     move=blend(move,crouch,smooth(start/34)*(1-smooth((start-48)/97)));
   }
-  if(pivot<410){
-    const turn=sampleKeys(steps,17+pivot/24);
-    move=blend(move,turn,smooth(pivot/72)*(1-smooth((pivot-288)/122))*pace);
-  }
+
   return move;
 }

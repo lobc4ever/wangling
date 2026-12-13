@@ -19,6 +19,7 @@ export function sweepArc(e:Effect) {
 }
 
 export function ringArc(e:Effect,index:number,t:number) {
+  if(e.kind==='charge') return {start:-2.21, sweep:Math.PI*1.97, radius:e.radius};
   const lobes=e.kind==='shock'?5:3;
   return {start:(index/lobes+t*.12)*2*Math.PI, sweep:Math.PI*2.13/lobes,
     radius:e.radius*(.87-.07*(index%2))};
@@ -112,7 +113,7 @@ export class InkParticles {
     const dt=frame.ms-this.stamp;
     const pivot=frame.pivot<295, roll=frame.roll<240;
     const flick=pivot || roll || frame.pressure>.08;
-    if(!flick && frame.pace<.15) return;
+    if(!flick) return;
     for(let at=(Math.floor(this.stamp/clothStep)+1)*clothStep;at<=frame.ms;at+=clothStep) {
       const rnd=randomStream(at), f=(at-this.stamp)/dt;
       const tick=at/clothStep;
@@ -142,7 +143,7 @@ export class InkParticles {
     this.lastLanding=frame.ms;
     const rnd=randomStream(frame.ms);
     const [x,,z]=presentation(frame.origin,camera.yaw).map(frame.contact);
-    for(let i=0;i<9;i++) {
+    for(let i=0;i<5;i++) {
       const a=frame.yaw+Math.PI+(rnd()-.5)*3.6;
       const speed=2+5.8*rnd();
       this.launch('landing',frame.ms,x,.04,z,Math.sin(a)*speed,
@@ -155,21 +156,21 @@ export class InkParticles {
     if(!ring && e.kind!=='crescent' && e.kind!=='return' && e.kind!=='auto') return;
     const hit=!!e.contacts?.length;
     const random=randomStream(e.at*31+Math.round(e.angle*113)+(e.beat??0));
-    const count=ring?(e.kind==='shock'?5:3):e.kind==='auto'?3:6;
+    const count=ring?(e.kind==='shock'?5:2):2;
     const arc=sweepArc(e);
     const force=(hit?1:.57)*(e.kind==='auto'?.69:1);
     for(let i=0;i<count;i++) {
       // Group the marks in unequal fans, leaving gaps of untouched paper.
-      const u=(i+.3+.6*random())/count;
+      const u=e.kind==='charge'?(i?.88:.39):i===0?.42:.95;
       // The end of the arc breaks at impact. The other groups detach
       // in sequence as the weight of the stroke travels along it.
       const end=!ring && i===count-1;
       const t=end?0:.28*u;
       const born=e.at+(end?0:(e.hold??0)*.6+t*(hit?230:145));
       const {start,sweep,radius}=ring?ringArc(e,i,t):{...arc,radius:e.radius};
-      const n=hit?(ring?11:i===count-1?9:5):2;
+      const n=hit?(i===count-1?6:3):1;
       for(let k=0;k<n;k++) {
-        const a=start+sweep*clamp((ring?.81:end?.982:u)+(random()-.5)*(ring?.24:.088),0,1);
+        const a=start+sweep*clamp((e.kind==='shock'?.81:end?.982:u)+(random()-.5)*.071,0,1);
         const dx=Math.cos(a),dz=Math.sin(a);
         const speed=(3.2+random()*7.7)*Math.sign(sweep)*force;
         const outward=(.5+random()*4.2)*force;
@@ -232,14 +233,14 @@ export class InkParticles {
         const r=width;
         const drop=(w:number,tail:number,alpha:number)=>{
           const L=length*tail;
-          p.polygon!([mark(-L-w,0),mark(-.7*w-L*.17,-.72*w),mark(0,-w),mark(.66*w,-.8*w),
-            mark(w,-.18*w),mark(.91*w,.42*w),mark(.45*w,.89*w),mark(-.16*w,w),
-            mark(-.82*w-L*.14,.62*w)],fade(alpha));
+          const outline=Array.from({length:18},(_,i)=>{
+            const a=i*Math.PI/9, x=Math.cos(a);
+            return mark(w*x-L*((1-x)*.5)**2,w*Math.sin(a)*(.81+.19*x));
+          });
+          p.polygon!(outline,fade(alpha));
         };
         if(r>1) {
           drop(r*1.64,1.24,pigment*.17);
-          if(length>r*2) p.polygon([mark(-length*1.75,-r*.84),mark(-r,-r*.95),
-            mark(-length*.51,-r*.54)],fade(.38));
         }
         drop(r,1,pigment);
       }
@@ -253,8 +254,8 @@ function stain(p:Painting,x:number,y:number,d:Drop,t:number) {
   const radius=d.size*(.82+2.45*Math.sqrt(t)), power=(1-t)**1.6;
   if(power<.028) return;
   const outline:ScreenPoint[]=[];
-  for(let i=0;i<15;i++) {
-    const a=i*Math.PI*2/15+d.seed*6;
+  for(let i=0;i<32;i++) {
+    const a=i*Math.PI*2/32+d.seed*6;
     const w=radius*(1+.11*Math.sin(3*a+d.seed*11)+.09*Math.cos(7*a));
     outline.push({x:w*Math.cos(a),y:w*Math.sin(a)*Math.sin(ELEVATION)});
   }

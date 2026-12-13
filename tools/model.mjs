@@ -151,36 +151,38 @@ const animations=[
 ];
 pose(new Wayfarer(),'steps',0);
 const glb=await new GLTFExporter().parseAsync(scene,{binary:true,animations,trs:true});
-// Load the bytes back through an independent import path and exercise every
-// animation at the source marks, including the two half-tick roll keys.
-const loaded=await new GLTFLoader().parseAsync(glb,'');
-const model=loaded.scene.getObjectByName('SJ08');
-assert.equal(model.skeleton.bones.length,bones.length);
-const tint=loaded.scene.getObjectByName('SJ08_wash');
-assert.equal(tint.material.transparent,true);
-assert.equal(tint.geometry.attributes.color.itemSize,4);
-assert.equal(tint.skeleton.bones[0],model.skeleton.bones[0]);
-assert.equal(loaded.animations.length,2);
-const mixer=new T.AnimationMixer(loaded.scene);
-for(const [i,clip] of loaded.animations.entries()) {
-  assert.ok(Math.abs(clip.duration-[2,.24][i])<1e-5);
-  mixer.stopAllAction();
-  const action=mixer.clipAction(clip);
-  action.setLoop(T.LoopOnce,1);
-  action.clampWhenFinished=true;
-  action.play();
-  const expected=new Wayfarer();
-  const times=i?rollMotion.map(k=>k.at):steps.map(k=>k.at*1000/24);
-  for(const ms of times){
-    mixer.setTime(ms/1000);
-    loaded.scene.updateMatrixWorld(true);
-    const sample=expected.study(ms,i?'roll':'steps');
-    for(const [j,b] of joints.entries()){
-      const p=loaded.scene.getObjectByName(b.name).getWorldPosition(new T.Vector3());
-      assert.ok(p.distanceTo(new T.Vector3(...sample[j].transform.p))<1e-4,b.name+' @ '+ms);
+if(!process.argv.includes('--export-only')) {
+  // Load the bytes back through an independent import path and exercise every
+  // animation at the source marks, including the two half-tick roll keys.
+  const loaded=await new GLTFLoader().parseAsync(glb,'');
+  const model=loaded.scene.getObjectByName('SJ08');
+  assert.equal(model.skeleton.bones.length,bones.length);
+  const tint=loaded.scene.getObjectByName('SJ08_wash');
+  assert.equal(tint.material.transparent,true);
+  assert.equal(tint.geometry.attributes.color.itemSize,4);
+  assert.equal(tint.skeleton.bones[0],model.skeleton.bones[0]);
+  assert.equal(loaded.animations.length,2);
+  const mixer=new T.AnimationMixer(loaded.scene);
+  for(const [i,clip] of loaded.animations.entries()) {
+    assert.ok(Math.abs(clip.duration-[2,.24][i])<1e-5);
+    mixer.stopAllAction();
+    const action=mixer.clipAction(clip);
+    action.setLoop(T.LoopOnce,1);
+    action.clampWhenFinished=true;
+    action.play();
+    const expected=new Wayfarer();
+    const times=i?rollMotion.map(k=>k.at):steps.map(k=>k.at*1000/24);
+    for(const ms of times){
+      mixer.setTime(ms/1000);
+      loaded.scene.updateMatrixWorld(true);
+      const sample=expected.study(ms,i?'roll':'steps');
+      for(const [j,b] of joints.entries()){
+        const p=loaded.scene.getObjectByName(b.name).getWorldPosition(new T.Vector3());
+        assert.ok(p.distanceTo(new T.Vector3(...sample[j].transform.p))<1e-4,b.name+' @ '+ms);
+      }
+      model.computeBoundingBox();
+      assert.ok(Number.isFinite(model.boundingBox.max.y));
     }
-    model.computeBoundingBox();
-    assert.ok(Number.isFinite(model.boundingBox.max.y));
   }
 }
 await mkdir('dist',{recursive:true});
@@ -196,4 +198,4 @@ const page=(await readFile('tools/inspect.html','utf8')).replaceAll('\r','')
     outputFiles[0].text.replace(/<\/script/gi,'<\\/script')+'</script>');
 await writeFile('dist/SJ08.html',page);
 console.log('Wayfarer-SJ08.glb',glb.byteLength,'bytes',bones.length,'bones',triangles,
-  'triangles',loaded.animations.map(x=>[x.name,x.duration]));
+  'triangles',animations.map(x=>[x.name,x.duration]));

@@ -204,7 +204,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       camera.position.set(focus.x + back.x * Math.cos(ELEVATION) * 38,
         Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
       camera.lookAt(focus.x, 0, focus.z);
-      const body=presentation(b.player,run.camera.yaw).parts(hero.sample(b,run.swipe));
+      const body=presentation(b.player,run.camera.yaw).parts(hero.sample(b,run.swipe,run.camera.yaw));
       drawParts(player,body);
       drawParts(bloom,modelWash(body));
       const cast = castOnScreen(b,run.reducedEffects);

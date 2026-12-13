@@ -3,7 +3,7 @@ import type { CourtyardRun } from './controls.ts';
 import type { ScreenPoint as XY } from './field.ts';
 import type { TrailSample } from './wayfarer.ts';
 import { figureScale, presentation } from './wayfarer.ts';
-import { soak, wetStroke, tint } from './wash.ts';
+import { soak, wetStroke, flowing } from './wash.ts';
 import { clamp } from './field.ts';
 import type { V } from '../enemy-atlas/assets/Atlas/Ink.ts';
 
@@ -42,13 +42,19 @@ export function brush(p:Painting,line:XY[],width:number,ink:string,light:string,
 export function spatter(p:Painting,q:XY,angle:number,age:number,seed:number,power:number,ink='#101f21') {
   if(age>=1) return;
   const t=1-(1-age)**3;
-  for(let i=0;i<10;i++) {
+  for(let i=0;i<6;i++) {
     const a=angle+Math.sin(i*8.17+seed)*1.27;
     const h=0.18+(i*0.371+seed*0.73)%0.82;
     const r=power*(0.3+t*0.95)*h;
     const d={x:Math.cos(a),y:Math.sin(a)}, end=off(q,d,r);
     const w=(1-age)*(i%4===1 ? 2.3:0.78+0.35*(i%3));
-    if(i%3===0) p.polygon?.([off(q,d,r*0.23),off(end,{x:-d.y,y:d.x},w),off(end,{x:d.y,y:-d.x},w)],ink);
+    if(i%3===0) {
+      const tangent={x:-d.y,y:d.x};
+      p.polygon?.(Array.from({length:16},(_,j)=>{
+        const a=j*Math.PI/8;
+        return off(off(end,d,w*Math.cos(a)-r*.27*(1-Math.cos(a))),tangent,w*Math.sin(a));
+      }),ink);
+    }
     else p.rect({x:end.x-w,y:end.y-w,w:w*2,h:w*2},ink,w);
   }
 }
@@ -78,10 +84,10 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
     const brim=attached(now.brim);
     soak(p,brim,14,.61,1.8,1.12,.62);
     soak(p,waist,12,.53,4,1.1,.9);
-    wetStroke(p,[brim,shoulder,waist,tail,point(1.25,.19,.14)],8.5,.28,3,.67);
+    wetStroke(p,[brim,shoulder,waist,tail,point(1.25,.19,.14)],5.6,.32,3,.56);
     if(pace>.15) {
       const wisp=[shoulder,mix(waist,tail,.37),tail,point(1.32,-.16,.4),point(1.91,.16,.15)];
-      wetStroke(p,wisp,6.8,.38,1.66,.87*pace);
+      wetStroke(p,wisp,4.6,.38,1.66,.62*pace);
     }
     const stroke=(n:number,curve:(u:number)=>XY,width:number,seed=0)=>{
       const pts=Array.from({length:n+1},(_,i)=>curve(i/n));
@@ -103,6 +109,27 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
       const ab=mix(a,b,u),bc=mix(b,c,u),cd=mix(c,d,u);
       return mix(mix(ab,bc,u),mix(bc,cd,u),u);
     };
+    // Connect shoulder, elbow and wrist (hip, knee and ankle) with one
+    // tapered wash. Only the trailing edge borrows the last free-limb pose.
+    const past=history.find(h=>ms-h.ms>=57)??old;
+    for(const [index,limb] of now.limbs.entries()) {
+      for(const part of ['arm','leg'] as const) {
+        const [a,b,c]=limb[part].map(attached);
+        const end=sampleAt(past,past.limbs[index][part][2]);
+        const travel=Math.min(1,Math.hypot(end.x-c.x,end.y-c.y)/9);
+        const fluid=part==='arm'?.74:limb.free;
+        const pull=travel*fluid;
+        const bend=mix(mix(a,c,.5),b,1.35);
+        const edge=mix(c,end,pull*.43);
+        const path=curve(a,bend,mix(bend,c,.55),edge);
+        const pts=Array.from({length:17},(_,i)=>path(i/16));
+        wetStroke(p,pts,2.65+1.21*pull,.07+.11*pull,index*3,.64+.28*pull);
+        if(pull>.14) {
+          const drag=curve(b,c,mix(c,end,.61),end);
+          wetStroke(p,Array.from({length:14},(_,i)=>drag(i/13)),1.15+1.68*pull,.26,index+1,.74*pull);
+        }
+      }
+    }
     // Let go of the coat stroke on shoulder contact. Its old end is a world
     // position, so stopping or changing direction bends it instead of moving it.
     if(pace>.06 && pivot>180) {
@@ -126,18 +153,15 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
         point(.96,.12,-.22),point(-.62,.08,.15)),3.7*Math.sin(t*Math.PI)**1.6,6);
       stroke(14,curve(point(1.81,-.1,.34),point(1.48,.02,.14),
         point(.8,-.04,.04),point(.52,.05,.08)),1.51*Math.sin(t*Math.PI));
-    } else if(pivot<355) {
-      const t=pivot/355, power=Math.sin(Math.PI*t);
-      for(const j of [0,1]){
-        const sweep=(u:number)=>{
-          const a=(j+t*.83+u*.79)*Math.PI;
-          const r=1.27+u*.54;
-          return point(r*Math.cos(a),r*Math.sin(a),.32+.38*u);
-        };
-        stroke(24,sweep,power*(j?5.1:3.9),j*7);
-        const e=sweep(.99), d=sweep(.9);
-        if(power>.46) spatter(p,e,Math.atan2(e.y-d.y,e.x-d.x),.64,j+3,11*power,black);
-      }
+    } else if(pivot<355 && now.turn) {
+      const {swing,pivot:move}=now.turn;
+      const side=move.sign;
+      const scale=move.step==='cross'?.53:move.step==='carry'?1.22:1;
+      const last=history.find(h=>ms-h.ms>=138)??old;
+      const a=sampleAt(last,last.waist),b=sampleAt(old,old.sleeve);
+      const c=point(1.42,side*1.21,.27);
+      stroke(34,curve(waist,c,b,a),swing*4.4*scale,3);
+      stroke(26,curve(shoulder,point(1.22,side*1.43,.58),b,mix(b,a,.73)),swing*1.42*scale,6);
     }
     for(const s of history) {
       if(!s.contact || ms-s.ms>=210) continue;
@@ -148,12 +172,12 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
     }
   }
   for(const [side,chain] of now.tails.entries()) {
-    const line=chain.map(attached);
+    const line=flowing(chain.map(attached));
     const width=(side?2.12:3.38)*figureScale;
     if(!reduced) brush(p,line,width*1.55,'#ad161437','#b3372622',side);
     brush(p,line,width,red,reduced?red:'#ed332c',side*3);
     if(!reduced) {
-      const end=line.slice(-8).map((v,i)=>off(v,norm(line[i+6],line[i+7]),(7-i)*width*.16));
+      const end=line.slice(-8).map((v,i)=>off(v,norm(line[line.length-9+i],line[line.length-8+i]),(7-i)*width*.16));
       brush(p,end,.39,red,red);
     }
   }
@@ -163,27 +187,19 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
   const tip=attached(now.tip), grip=attached(now.grip);
   const trace:XY[]=[tip];
   for(let i=1;i<history.length;i++) {
-    const prev=history[i-1], sample=history[i], u=(ms-sample.ms)/128;
-    if(u>=1) break;
-    const a=sampleAt(prev,prev.tip), b=sampleAt(sample,sample.tip);
-    const energy=Math.max(prev.pressure,sample.pressure);
-    if(energy>0 && Math.hypot(a.x-b.x,a.y-b.y)>0.25) {
-      const inner=(s:TrailSample)=>mix(sampleAt(s,s.grip),sampleAt(s,s.tip),0.35+u*0.56);
-      p.polygon?.([a,b,inner(sample),inner(prev)],tint('#19212a',.47*energy*(1-u)));
-    }
-    trace.push(b);
+    const sample=history[i];
+    if(ms-sample.ms>=128) break;
+    trace.push(sampleAt(sample,sample.tip));
   }
   if(trace.length>2) {
-    const smooth=[tip];
-    for(let i=1;i<trace.length-1;i++) {
-      smooth.push(mix(trace[i-1],trace[i],0.68),mix(trace[i],trace[i+1],0.32));
-    }
+    const smooth=flowing(trace.map((v,i)=>i===0||i===trace.length-1?v:
+      mix(v,mix(trace[i-1],trace[i+1],.5),.63)));
     const flying=now.pressure>0 || run.battle.chargeAt!==null;
-    if(flying) wetStroke(p,smooth,3.85,.12,4);
+    if(flying) wetStroke(p,smooth,2.51,.22,4,.85);
   }
   if(now.pressure>0.2 || run.battle.chargeAt!==null) {
     const a=Math.atan2(tip.y-grip.y,tip.x-grip.x);
-    spatter(p,tip,a,0.3,13,12,black);
+    if(now.pressure>.25 && now.pressure<.62) spatter(p,tip,a,1-now.pressure,13,9,black);
     if(run.battle.chargeAt!==null) {
       const pull=clamp((ms-run.battle.chargeAt)/820,0,1);
       for(let i=0;i<5;i++){

@@ -1,4 +1,5 @@
-import { brush, spatter } from './brush.ts';
+import { spatter } from './brush.ts';
+import { divisions, scroll } from './calligraphy.ts';
 import { wetStroke, soak, tint } from './wash.ts';
 import { ringArc, sweepArc } from './ink-particles.ts';
 import { CRESCENT_DEGREES, markHeight, warningsFor } from './battle.ts';
@@ -40,8 +41,9 @@ function button(p: Painting, box: Box, name: string, sub = '', strong = false) {
 }
 
 function arc(run: CourtyardRun, origin: Point, radius: number, start = 0, sweep = Math.PI * 2) {
-  return Array.from({ length: 25 }, (_, i) => {
-    const theta = start + i * sweep / 24;
+  const n=divisions(radius,sweep);
+  return Array.from({ length: n+1 }, (_, i) => {
+    const theta = start + i * sweep / n;
     return run.camera.project({ x: origin.x + radius * Math.cos(theta), z: origin.z + radius * Math.sin(theta) }, 0.045);
   });
 }
@@ -109,6 +111,11 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
     p.path(points, tint('#111923',(solid?.82:.42)*(1-t)),w*1.14);
     p.path(points,tint(hue,.94*(1-t)),w*.52);
   };
+  const contactEdge=(points:ScreenPoint[])=>{
+    const light=(1-t)**2;
+    p.path(points,tint('#192329',light*.27),solid?1.27:.76);
+    p.path(points,tint('#fffef8',light*(solid?.96:.62)),solid?.79:.47);
+  };
   if (e.kind === 'fracture' || e.kind === 'blade') {
     const along = { x: Math.cos(e.angle), z: Math.sin(e.angle) };
     const side = { x: -along.z, z: along.x };
@@ -123,32 +130,11 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
   }
   if (e.kind === 'auto' || e.kind === 'crescent' || e.kind === 'return') {
     const {start,sweep}=sweepArc(e);
-    const points = arc(run,e.pos,e.radius,start,sweep);
-    // Complete hit boundary at contact. Erase the trailing end, never grow into range.
-    // The keyline retains the measured collision arc. The ink flows inward
-    // and loses its edge before the finer drops disappear.
-    const tail = Math.min(22, Math.floor(23*t*t));
-    const shown = points.slice(tail);
-    line(shown,solid ? heavy ? 2.05:1.26:.72,'#fffef8');
-    if(shown.length>2) {
-      const width=solid ? heavy ? 14.2 : e.kind==='auto' ? 7.1 : 13.2 : 2.4;
-      const center=run.camera.project(e.pos,0.045);
-      const belly=shown.map((q,i)=>{
-        const u=i/(shown.length-1);
-        const w=width*(.054+(.92+.71*t)*Math.sin(Math.PI*u)**.72*(1.36-.83*u));
-        const k=w/(Math.hypot(q.x-center.x,q.y-center.y)||1);
-        return {x:q.x+(center.x-q.x)*k,y:q.y+(center.y-q.y)*k};
-      });
-      wetStroke(p,belly,width,t,e.beat??4,solid?1.1:.52);
-      if(solid) {
-        const point=belly[Math.floor(belly.length*.4)];
-        soak(p,point,width*1.13,t,2,.64,.83);
-        // A fine light stroke crosses the dark arc on impact, then
-        // separates into a few short broken bristles.
-        const streak=belly.slice(1,-1);
-        brush(p,streak,width*.18*(1-t),tint('#fefdf8',.94*(1-t)),tint('#afb9bb',.66*(1-t)),3);
-      }
-    }
+    const cut=t*t*.76;
+    const width=solid?(heavy?14.2:e.kind==='auto'?7.6:13.8):4.2;
+    scroll(p,run,e.pos,e.radius,start,sweep,width,t,e.beat??4,solid?1.12:.55);
+    // The complete keyline remains on the collision boundary at contact.
+    contactEdge(arc(run,e.pos,e.radius,start+sweep*cut,sweep*(1-cut)));
     return;
   }
   if (e.kind === 'execute' && e.from) {
@@ -163,22 +149,20 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
   }
   if (e.kind === 'roll') return; // The rig now draws this below the actor.
   if (e.contacts) {
-    line(arc(run,e.pos,e.radius),solid ? heavy ? 2.1 : 1.55 : .78,'#fffef8');
-    if(solid && e.kind!=='echo'){
+    if(e.kind==='charge') {
+      const mark=ringArc(e,0,t);
+      scroll(p,run,e.pos,e.radius,mark.start,mark.sweep,heavy?16:11,t,2,solid?1.16:.61);
+    } else if(solid && e.kind!=='echo') {
       const q=run.camera.project(e.pos);
       soak(p,q,Math.min(98,e.radius*17),t,5,.95,.8);
-    }
-    if (solid && e.kind !== 'echo') {
       const lobes=e.kind==='shock'?5:3;
       for(let k=0;k<lobes;k++) {
         const {radius,start,sweep}=ringArc(e,k,t);
-        const curl=arc(run,e.pos,radius,start,sweep);
-        wetStroke(p,curl,heavy?15:10,t,k,.95);
+        wetStroke(p,arc(run,e.pos,radius,start,sweep),heavy?15:10,t,k,.95);
       }
-      const radius = e.radius * (0.6 + t*0.4);
-      p.path(arc(run,e.pos,radius),tint('#19252b',.43*(1-t)),2.7*(1-t),true);
-      p.path(arc(run,e.pos,radius*.96),tint('#fffefa',.71*(1-t)),1.1*(1-t),true);
     }
+    if(e.kind==='charge') contactEdge(arc(run,e.pos,e.radius));
+    else line(arc(run,e.pos,e.radius),solid?heavy?2.1:1.55:.78,'#fffef8');
     return;
   }
   if (e.kind === 'dust') {

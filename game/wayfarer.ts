@@ -1,7 +1,9 @@
 import { add, mul, pose, joint, part, turn, between, D, cross, rotate, product } from '../enemy-atlas/assets/Atlas/Ink.ts';
 import type { V, Part } from '../enemy-atlas/assets/Atlas/Ink.ts';
 import type { CourtyardBattle } from './battle.ts';
-import { clamp } from './field.ts';
+import { pivotFrom, transfer, turningStep, strokeAge, shortTurn as shortest } from './turning.ts';
+import type { Transfer, Turn } from './turning.ts';
+import { clamp, ELEVATION } from './field.ts';
 import type { Point } from './field.ts';
 import { heroPose } from './pose.ts';
 import { bleedOf, cutCloth } from './wayfarer-mesh.ts';
@@ -9,7 +11,6 @@ import { blend as blendPose, footwork, rollMs, rollMotion, sampleKeys, steps, st
 import type { Stance } from './footwork.ts';
 
 const PI = Math.PI;
-const shortest = (a: number) => Math.atan2(Math.sin(a),Math.cos(a));
 const bearing = (f: Point) => Math.atan2(f.x,f.z);
 const unit = (v:V) => mul(v,1/(Math.hypot(...v)||1));
 const offset = (a:V,b:V) => add(a,mul(b,-1));
@@ -25,6 +26,8 @@ export interface TrailSample {
   ms:number; knot:V; grip:V; tip:V; yaw:number; pressure:number;
   origin:Point; waist:V; soles:V[]; sleeve:V; brim:V; back:V; pivot:number; roll:number; pace:number;
   contact?:V; tails:V[][];
+  limbs: {arm:V[];leg:V[];free:number}[];
+  turn?:Transfer;
 }
 
 // Two-link IK. Project the bend guide onto the normal plane of the reach.
@@ -98,6 +101,7 @@ interface Combat { arm:number; left:number; yaw:number; twist:number; lean:numbe
 interface Motion {
   ms:number; origin:Point; yaw:number; look:number; roll:number; pivot:number; pace:number;
   stride:number; stance:Stance; pressure:number; weight:number; high:number; combat?:Combat; fallen?:boolean;
+  turning?:Transfer; camera?:number; facingOffset?:number; rollBank?:number;
 }
 
 export class Wayfarer {
@@ -113,7 +117,15 @@ export class Wayfarer {
   private pace=0;
   private distance=0;
   private movedAt=-Infinity;
-  private pivotAt=-Infinity;
+  private turn?:Turn;
+  private side=1;
+  private chainSide=0;
+  private rollBank=0;
+  private slashEntry=0;
+  private plants:({x:number;z:number;at:number;yaw:number;anchor:V}|undefined)[]=[];
+  private aimOffset=0;
+  private turnResidual=0;
+  private lastCamera=0;
   private stoppedAt=-Infinity;
   private rollAt=-Infinity;
   private moving=false;
@@ -128,9 +140,10 @@ export class Wayfarer {
   private rollHeading=0;
   readonly history:TrailSample[]=[];
 
-  sample(b:CourtyardBattle, swipe?:Point) {
+  sample(b:CourtyardBattle, swipe?:Point,camera=0) {
     const ms=b.ms, a=b.action;
-    if(this.last===b && this.stamp===ms && this.lastAction===a && this.lastPhase===b.phase)
+    if(this.last===b && this.stamp===ms && this.lastAction===a && this.lastPhase===b.phase
+      && camera===this.lastCamera && bearing(b.heading)===this.direction)
       return this.lastParts;
     const m=heroPose(b,swipe), age=a?ms-a.at:Infinity;
     const dt=Math.max(0,ms-this.stamp);
@@ -147,39 +160,108 @@ export class Wayfarer {
       this.moving=false;
       this.heading=target;
       this.direction=direction;
-      this.rollAt=this.pivotAt=this.stoppedAt=this.movedAt=-Infinity;
+      this.rollAt=this.stoppedAt=this.movedAt=-Infinity;
+      this.turn=undefined;
+      this.chainSide=this.slashEntry=this.rollBank=this.aimOffset=this.turnResidual=0;
+      this.side=1;
+      this.lastAction=undefined;
     }
+    if(reset || camera!==this.lastCamera) this.plants=[];
+    this.lastCamera=camera;
     if(b.rollStart!==undefined) this.rollAt=b.rollStart;
     else if(a?.kind==='roll') this.rollAt=a.at;
     const elapsed=ms-this.rollAt;
     const rolling=elapsed<rollMs;
     const high=b.chargeAt!==null || !!swipe;
     const strike=a && a.kind!=='roll' && a.kind!=='hit';
-    const pressure=strike ? 1-ease((age-(a.hold??0)-100)/110) : 0;
+    const progress=strokeAge(a,ms);
+    const pressure=strike?1-ease((progress-.32)/.58):0;
     const attack=!!strike && age<=(a.hold??0)+100;
     const contact=attack && this.lastAction!==a;
     const held=attack && !contact && age<(a.hold??0);
     const blend=(tau:number)=>1-Math.exp(-dt/tau);
-    const diff=shortest(target-this.heading);
+    const change=shortest(direction-this.direction);
+    this.turnResidual*=Math.exp(-dt/56);
+    if(!rolling && this.lastStance && this.moving && Math.abs(change)>.12) {
+      this.turnResidual+=this.history[0]?.turn?.twist??0;
+      this.turn=pivotFrom(ms,this.heading,direction,change,this.lastStance,
+        contact?this.lastAction:a,this.side);
+      this.plants=[];
+    }
     if(rolling && (reset || this.history[0]?.roll>=rollMs)) {
       this.rollingFrom=reset?undefined:this.lastStance;
       this.rollHeading=this.heading;
+      const prev=this.history[0]?.turn;
+      const lowShoulder=(this.combat?.lean??0)/D;
+      this.rollBank=prev?prev.bank+prev.twist*.24:lowShoulder+
+        this.side*(strokeAge(this.lastAction,ms)<1.25?17:0);
+      this.turnResidual=0;
+      this.turn=undefined;
+      this.plants=[];
     }
+    const turning=transfer(this.turn,ms);
+    const sign=turning?.pivot.sign??0;
+    if(contact && a) {
+      const renewed=a.kind==='auto' && !!a.beat && this.lastAction?.kind==='auto';
+      this.chainSide=renewed?this.side:0;
+      this.side=a.beat===1?-1:1;
+      const arrival=shortest(bearing(m.facing)-this.heading);
+      this.slashEntry=a.kind==='crescent' && turning
+        ? (arrival*sign>=0?1:-1)*sign : 0;
+    }
+    // Feet follow travel. A moving attack can face across the running line.
+    // Contact only holds the upper body, never the steering input.
+    const targetHeading=turning?.yaw??(b.walking && !rolling ? direction:target);
+    const diff=shortest(targetHeading-this.heading);
     if(rolling) this.heading=elapsed>=55?target:
       this.rollHeading+shortest(target-this.rollHeading)*ease(elapsed/55);
-    else if(!held) this.heading+=diff*blend(attack||high ? 23:68);
+    else if(turning) this.heading=turning.yaw;
+    else this.heading+=diff*blend(attack||high?32:49);
+    const aim=shortest(bearing(m.facing)-this.heading);
+    const desired=clamp(aim,-1.55,1.55)*(high?1:Math.max(b.windup?.amount??0,
+      strike?1-ease((progress-.16)/.64):0));
+    this.aimOffset=rolling?0:this.aimOffset+(desired-this.aimOffset)*blend(contact?14:39);
+    const facingOffset=this.aimOffset+D*this.turnResidual;
+    if(strike && progress<1.15 && !rolling && !high) {
+      const travel=Math.sin(PI*clamp(progress,0,1));
+      const end=ease(progress/.46)*(1-ease((progress-.51)/.56));
+      const miss=a?.contacts?.length?0:1;
+      m.twist-=this.side*(.21+.32*miss)*travel;
+      m.yaw-=this.side*(.31+.43*miss)*end;
+      m.arm+=.42*end;
+      m.lean+=this.side*.12*miss*travel;
+      if(this.chainSide) {
+        const join=1-ease(progress/.4);
+        m.yaw+=this.chainSide*.79*join;
+        m.twist-=this.chainSide*.36*join;
+        m.left-=.25*join;
+      }
+      m.twist+=this.slashEntry*.62*(1-ease(progress/.65));
+    }
+    if(swipe && turning) {
+      const aligned=aim*sign>=0;
+      m.twist=sign*(aligned?.84:-.66);
+      m.arm=aligned?-1.4:-.78;
+      m.left=aligned?-.35:-1.15;
+      m.lean=sign*(aligned?.24:-.21);
+      m.yaw+=aligned?.43:-.75;
+    }
     this.looking+=((rolling?0:clamp(diff,-1,1))-this.looking)*blend(38);
     this.turnLean+=(this.looking-this.turnLean)*blend(72);
     if(rolling) this.looking=this.turnLean=0;
     if(rolling || (elapsed===rollMs && !high && !attack)) {
       // Reset the leading leg at the push-off, including a skipped 240 ms frame.
-      this.movedAt=this.pivotAt=-Infinity;
+      this.movedAt=-Infinity;
       this.moving=true;
       this.pace=1;
       this.distance=strideLength*1.65;
     } else {
-      if(this.moving && b.walking && Math.abs(shortest(direction-this.direction))>1.28 && !attack)
-        this.pivotAt=ms;
+      if(turning && turning.u===0 && turning.pivot.step!=='bank') {
+        this.movedAt=-Infinity;
+        // The opposite foot will be in stance as this transfer finishes.
+        const targetPhase=turning.pivot.support<0?1.18:2.18;
+        this.distance=(targetPhase+2)*strideLength-.005*turning.pivot.duration;
+      }
       if(b.walking && !this.moving) {
         this.movedAt=ms;
         this.distance=0;
@@ -193,7 +275,7 @@ export class Wayfarer {
       this.pace+=((b.walking?1:0)-this.pace)*blend(b.walking?36:52);
     }
     this.direction=direction;
-    const pivot=ms-this.pivotAt;
+    const pivot=turning && turning.pivot.step!=='bank'?turning.u*355:Infinity;
     let stance=footwork(this.distance,this.pace,ms-this.movedAt,pivot,ms-this.stoppedAt);
     if(rolling) {
       stance=sampleKeys(rollMotion,elapsed);
@@ -208,6 +290,7 @@ export class Wayfarer {
     } else if(!b.walking && this.recovery && ms-this.stoppedAt<130) {
       stance=blendPose(this.recovery,stance,ease((ms-this.stoppedAt)/130));
     }
+    if(turning && !rolling && b.walking) stance=turningStep(stance,turning);
     this.lastStance=stance;
     const prep=b.windup;
     const targetWeight=rolling?0:high?1:Math.max(prep?.amount??0,
@@ -228,7 +311,7 @@ export class Wayfarer {
     this.last=b; this.stamp=ms; this.lastPhase=b.phase; this.lastAction=a;
     this.position={...b.player};
     this.lastParts=this.bind({ms,origin:b.player,yaw:this.heading,look:this.looking,
-      stride:this.distance/strideLength,
+      stride:this.distance/strideLength,turning,camera,facingOffset,rollBank:this.rollBank,
       roll:elapsed,pivot,pace:this.pace,stance,pressure,weight,high:this.raised,combat:m,fallen:b.phase==='lost'});
     return this.lastParts;
   }
@@ -251,16 +334,25 @@ export class Wayfarer {
     const world=(x:number,y:number,z:number)=>joint(base,[x,y,z]).p;
     const mix=(a:number,b:number)=>a+(b-a)*w;
     const tuck=ease((roll-30)/60)*(1-ease((roll-135)/35));
-    const whirl=ease(pivot/60)*(1-ease((pivot-122)/175));
+    const t=frame.turning;
+    const whirl=t?t.swing*(t.pivot.step==='bank'?.14:t.pivot.step==='cross'?.36:1)
+      :ease(pivot/60)*(1-ease((pivot-122)/175));
     const phase=frame.stride*PI;
-    const run=pace*(1-w)*ease((roll-rollMs)/96)*(1-whirl)*(1-ease((pivot-60)/35)*(1-ease((pivot-292)/94)));
+    const run=pace*(1-.45*w)*ease((roll-rollMs)/96)*(1-whirl);
     const sway=run*Math.cos(phase-.34);
     const breath=.031*Math.sin(ms*.004)*(1-pace);
-    const y=frame.fallen?.34:mix(k.pelvis[1]+breath,.83+(m?.lift??0));
-    const pitch=frame.fallen?-83:mix(k.spine,(m?.tilt??0)/D);
-    const twist=w*(m?.twist??0)/D+look*17+whirl*12+13*sway;
-    const bank=w*(m?.lean??0)/D+this.turnLean*15+9*tuck+5.6*run*Math.sin(phase);
-    const waist=joint(base,[.051*sway,y,k.pelvis[0]]);
+    // The hip remains part of the stride throughout a running strike.
+    const brace=w*(1-.83*pace)*(1-.8*whirl);
+    const h=k.pelvis[1]+breath;
+    const y=frame.fallen?.34:h+(.77+(m?.lift??0)-h)*brace+(t?.lift??0);
+    const pitch=frame.fallen?-83:k.spine*(1-w*(1-.46*pace))+
+      w*(m?.tilt??0)/D*(1-.22*pace);
+    const twist=w*(m?.twist??0)/D+look*13+(t?.twist??whirl*12)+11*sway+
+      (frame.facingOffset??0)/D;
+    const rollLean=(frame.rollBank??0)*ease(roll/42)*(1-ease((roll-61)/117));
+    const bank=w*(m?.lean??0)/D+this.turnLean*11+(t?.bank??0)+9*tuck+rollLean+5*run*Math.sin(phase);
+    const shift=.066*sway+(t?.side??0)+.045*brace*(m?.leg??0);
+    const waist=joint(base,[shift,y,k.pelvis[0]],turn(0,-9*sway+(t?.bank??0)*.32));
     const torso=joint(waist,[0,0,0],turn(pitch,twist,bank));
     const socket=joint(torso,[0,.62,0]).p;
     const brim=frame.fallen?-72:mix(k.brim,pitch*.46)+2.9*run*Math.sin(phase-.68)+breath*33;
@@ -280,25 +372,51 @@ export class Wayfarer {
     for(const s of [-1,1]) {
       const wrap=roll<=rollMs ? ease((roll-55)/60)*(1-ease((roll-140)/41)) : 0;
       const flare=Math.max(5,k.flare)+wrap*72+11*run*Math.sin(phase-.96+s*.71)+s*6*Math.sin(ms*.005);
-      parts.push(part(mesh.hem,joint(waist,[s*.14,.115,-.044],
-        turn(mix(flare,26+Math.abs(twist)*.23)+s*4,twist*.42+s*(13+61*whirl)-this.turnLean*36+sway*10,s*9),
-        Math.min(1,y+.28)*(1-wrap*.28))));
+      parts.push(part(mesh.hem,joint(waist,[s*(.124-.04*run),.132,-.064],
+        turn(mix(flare,27+Math.abs(twist)*.19)+s*4,twist*.38+s*(10+31*whirl)-this.turnLean*28+sway*8,s*8),
+        Math.min(1,y+.28)*(1-wrap*.28)*(1-.21*run))));
     }
 
     let grip:V=[0,0,0],tip:V=[0,0,0],sleeve:V=[0,0,0];
-    const soles:V[]=[];
+    const soles:V[]=[],limbs:TrailSample['limbs']=[];
+    const prev=this.history[0];
+    const cam=frame.camera??0, fx=Math.sin(cam),fz=Math.cos(cam);
+    const depth=Math.sin(ELEVATION)/Math.sin(ELEVATION-25*D)-1;
     for(const s of [-1,1]) {
       const main=s<0, foot=main?k.front:k.rear;
       const hip=joint(waist,[s*.143,0,0]).p;
-      const plant=w*(1-pace*.47);
-      const z=foot[0]*(1-plant)-s*(.15+.47*(m?.leg??0))*plant;
-      const ankle=joint(base,[s*(.17+.104*w+.045*tuck)+.25*tuck,foot[1]*(1-plant)+.095*plant,z],
-        turn(mix(foot[2],0),s*8,0));
+      const z=foot[0]*(1-brace)-s*(.21+.19*(m?.leg??0))*brace;
+      const ankle=joint(base,[s*(.191+.058*brace+.045*tuck+.052*whirl)+.25*tuck,
+        foot[1]*(1-brace)+.095*brace,z],turn(foot[2]*(1-brace),s*8,0));
+      const leg=main?0:1;
+      const ground=ankle.p[1]<.112 && roll>rollMs && !frame.fallen && frame.camera!==undefined;
+      if(!ground) this.plants[leg]=undefined;
+      else {
+        // Undo the display scale and the 25 degree view correction while
+        // anchoring the ankle so that camera depth and lateral steps agree.
+        const plant=this.plants[leg]??={x:origin.x,z:origin.z,at:ms,yaw,anchor:[...ankle.p]};
+        if(plant.at<ms) {
+          const anchor=plant.anchor;
+          const dx=origin.x-plant.x,dz=origin.z-plant.z;
+          const along=(dx*fx+dz*fz)*depth;
+          const x=anchor[0]+dx-(dx+along*fx)/figureScale;
+          const z=anchor[2]+dz-(dz+along*fz)/figureScale;
+          const reach=Math.hypot(x-hip[0],z-hip[2]);
+          const lock=(1-ease((reach-.53)/.26))*(1-ease((Math.abs(shortest(yaw-plant.yaw))-.48)/.92))
+            *(1-ease((ms-plant.at-88)/54));
+          ankle.p[0]+=(x-ankle.p[0])*lock;
+          ankle.p[2]+=(z-ankle.p[2])*lock;
+          ankle.q=turn(foot[2]*(1-brace), (yaw+shortest(plant.yaw-yaw)*lock)/D+s*8);
+        }
+      }
       const kneeDir=(roll<=rollMs ? k.spine*.92*ease(roll/74):0)*D;
-      const pole=offset(world(s*.14,-Math.sin(kneeDir),Math.cos(kneeDir)),base.p);
+      const pole=offset(world(s*(.18+.16*whirl),-Math.sin(kneeDir),Math.cos(kneeDir)),base.p);
       const knee=hinge(hip,ankle.p,pole,.428);
-      soles.push(world(s*.17,0,z));
-      parts.push(part(mesh.thigh,between(hip,knee)),part(mesh.shin,between(knee,ankle.p)),part(mesh.foot,ankle));
+      soles.push([ankle.p[0],0,ankle.p[2]]);
+      const free=ease((ankle.p[1]-.10)/.28);
+      const width=1-.32*free+.06*(1-free);
+      ankle.s=[1-.27*free,1-.20*free,1-.23*free];
+      parts.push(part(mesh.thigh,between(hip,knee,1-.16*free)),part(mesh.shin,between(knee,ankle.p,width)),part(mesh.foot,ankle));
 
       const shoulder=joint(torso,[s*.273,.497,0]).p;
       const target=main?k.grip:k.palm;
@@ -308,14 +426,21 @@ export class Wayfarer {
       const wrist=(13-24*lean)*(1-high)-48*high;
       const active=joint(torso,[s*.29+Math.sin(angle)*reach,.048+lean*(.34+.14*high),
         reach*Math.cos(angle)+.1]);
-      const side=s*(.25+.16*whirl+.16*tuck);
+      const side=s*(.295+.23*whirl+.16*tuck);
+      const follow=main && t?.pivot.step==='carry'?t.swing*(t.pivot.hit?.78:1.04):0;
       const swing=pace*ease((roll-200)/40)*(1-whirl);
-      const rest=world(side,frame.fallen?.18:Math.max(.08,target[1]-(main?0:.26*swing)),
+      const rest=world(side-(t?.pivot.sign??0)*follow,frame.fallen?.18:Math.max(.08,target[1]-(main?0:.26*swing)),
         target[0]+(main?-.045:.095)*swing);
-      const hand=pose(add(rest,mul(offset(active.p,rest),w)),joint(base,[0,0,0],
-        turn(mix(k.edge,wrist),main?mix(-147-18*pace+12*sway,angle/D+twist):0)).q);
+      const handWeight=w*(1-.55*follow);
+      const restAngle=-147-18*pace+12*sway;
+      const followYaw=angle/D+twist-restAngle;
+      const handYaw=restAngle+(followYaw-(this.side<0?360:0))*handWeight;
+      const hand=pose(add(rest,mul(offset(active.p,rest),handWeight)),joint(base,[0,0,0],
+        turn(mix(k.edge,wrist),main?handYaw:0)).q);
       const elbow=hinge(shoulder,hand.p,offset(world(s*.47,-.62,-.49),base.p),.36);
-      parts.push(part(mesh.sleeve,between(shoulder,elbow)),part(mesh.cuff,between(elbow,hand.p)),
+      const spread=.055*pace+.19*pressure+.14*whirl;
+      limbs.push({arm:[shoulder,elbow,hand.p],leg:[hip,knee,ankle.p],free});
+      parts.push(part(mesh.sleeve,between(shoulder,elbow,1+spread)),part(mesh.cuff,between(elbow,hand.p,1-.42*spread)),
         part(main?mesh.fist:mesh.palm,hand));
       if(main) {
         parts.push(part(mesh.edge,hand));
@@ -323,12 +448,11 @@ export class Wayfarer {
       }
     }
     const knot=joint(torso,[.12,.62,-.221]).p;
-    const prev=this.history[0];
     const stamp=roll>=200 && roll<=rollMs && (!prev || prev.roll<200)
-      || pivot>=288 && pivot<410 && (!prev || prev.pivot<288);
+      || pivot>=243 && pivot<355 && (!prev || prev.pivot<243);
     const now:TrailSample={ms,origin:{...origin},knot,grip,tip,waist:waist.p,soles,sleeve,pressure,pace,roll,pivot,
       brim:joint(head,[0,.56,0]).p,back:joint(torso,[0,.41,-.19]).p,
-      yaw:yaw+twist*D*.68,contact:stamp?soles[0]:undefined,tails:[]};
+      yaw:yaw+twist*D*.68,limbs,turn:t,contact:stamp?soles[t?.pivot.support===-1?1:0]:undefined,tails:[]};
     if(prev?.ms===ms) this.history.shift();
     this.history.unshift(now);
     while(ms-this.history[this.history.length-1].ms>360 || this.history.length>40) this.history.pop();

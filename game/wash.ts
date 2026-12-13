@@ -8,8 +8,29 @@ const ink='#17202a', soot='#0c1119', paper='#fcfcf5';
 export function tint(rgb:string,alpha:number) {
   return rgb+Math.round(255*clamp(alpha,0,1)).toString(16).padStart(2,'0');
 }
+// Rounded joins for short tracks, especially where a wrist, heel or
+// cloth tip changes direction between two successive simulation samples.
+export function flowing(points:XY[]) {
+  if(points.length<3) return points;
+  const path:XY[]=[points[0]];
+  for(let i=0;i<points.length-1;i++){
+    const a=points[i-1]??points[i],b=points[i],c=points[i+1],d=points[i+2]??c;
+    const span=Math.hypot(c.x-b.x,c.y-b.y);
+    const count=Math.min(12,Math.max(2,Math.ceil(span/1.55)));
+    const k0=span/(span+Math.hypot(b.x-a.x,b.y-a.y)||1);
+    const k1=span/(span+Math.hypot(d.x-c.x,d.y-c.y)||1);
+    for(let j=1;j<=count;j++) {
+      const u=j/count,v=1-u;
+      const coord=(key:'x'|'y')=>b[key]+(c[key]-b[key])*u*u*(3-2*u)
+          +v*u*(v*k0*(c[key]-a[key])-u*k1*(d[key]-b[key]));
+      path.push({x:coord('x'),y:coord('y')});
+    }
+  }
+  return path;
+}
 export function wetStroke(p:Painting,line:XY[],width:number,life:number,seed:number,strength=1) {
   if(!p.polygon || width<.3 || line.length<3 || life>=1) return;
+  if(line.length<=12) line=flowing(line);
   const n=line.length-1, fade=(1-life)**1.24*strength;
   const spread=1+.81*Math.sqrt(life);
   // Index variation by distance along the same mark. No per-frame noise.
@@ -28,8 +49,8 @@ export function wetStroke(p:Painting,line:XY[],width:number,life:number,seed:num
   function pass(lo:number,hi:number,opacity:number,rough:number,colour=ink,from=0,to=1){
     const end=Math.round(to*n), c=tint(colour,opacity*fade);
     if(opacity*fade<.004) return;
-    for(let a=Math.round(from*n);a<end;a+=6) {
-      const part=edge.slice(a,Math.min(end,a+6)+1);
+    for(let a=Math.round(from*n);a<end;a+=12) {
+      const part=edge.slice(a,Math.min(end,a+12)+1);
       p.polygon!([...part.map(f=>f(lo,-rough)),...part.reverse().map(f=>f(hi,rough))],c);
     }
   }

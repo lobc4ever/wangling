@@ -41,7 +41,7 @@ function fibre(surface:Ink,count:number,curve:(t:number,s:number)=>V,density:num
     }
   }
 }
-function shadeCloth(mesh:Ink,kind:'hem'|'sleeve'|'coat'|'shin'){
+function shadeCloth(mesh:Ink,kind:'hem'|'coat'){
   const surface=new Ink();
   bleeds.set(mesh,surface);
   if(kind==='hem'){
@@ -57,14 +57,52 @@ function shadeCloth(mesh:Ink,kind:'hem'|'sleeve'|'coat'|'shin'){
     return;
   }
   for(let j=0;j<7;j++){
-    const a=tau*j/7, limb=kind!=='coat';
-    const radius=limb?(kind==='shin'?.115:.16):.29;
+    const a=tau*j/7;
     fibre(surface,10,(t,s)=>{
-      const y=limb?t*(1.45+.19*Math.sin(j*3.74))-.13:t*.86-.28;
-      const spread=(.75+.24*Math.sin(3*t+j)+.09*Math.cos(14*t-j));
-      const r=radius*(.97+s*.84*spread+(limb?.48*t*t:.18*(1-t)));
-      return [Math.cos(a+.58*t)*r,y,Math.sin(a+.58*t)*r-(limb?.1:.24)*t*t];
+      const spread=.75+.24*Math.sin(3*t+j)+.09*Math.cos(14*t-j);
+      const r=.29*(.97+s*.84*spread+.18*(1-t));
+      return [Math.cos(a+.58*t)*r,t*.86-.28,Math.sin(a+.58*t)*r-.24*t*t];
     },.42,.046+.052*(j%3));
+  }
+}
+
+// The core is narrow and softens into the next link. Offset veils continue
+// past the joint. They follow both length and girth of the animated limb.
+function limbInk(core:Ink,upper:boolean,leg:boolean) {
+  const wet=new Ink();
+  bleeds.set(core,wet);
+  const r=upper?(leg?.145:.164):(leg?.107:.098);
+  const profile=(t:number)=>r*(.67+.32*Math.sin(Math.PI*Math.min(1,t+.1))-.21*t);
+  paint(core,'black',()=>{
+    const rings:Parameters<Ink['loft']>[0]=[];
+    for(let i=0;i<=10;i++) {
+      const t=i/10, cap=i===0 || i===10?.04:i===1||i===9?.79:1;
+      const width=profile(t)*cap*(upper?.89:.76);
+      rings.push([-.17+1.34*t,width,width*.94,.017*Math.sin(4*t),-.017*Math.sin(3*t)]);
+    }
+    core.loft(rings,0,16);
+  },.028);
+  // Asymmetric washes and dry filaments. The cross section fades on both
+  // edges so an elbow or knee never gets an opaque cuff as it folds.
+  for(let j=0;j<11;j++) {
+    const a=tau*j/11+(upper?0:.37);
+    const start=-.19-.14*Math.cos(2.4*j);
+    const length=1.54+.18*Math.cos(4.21*j);
+    fibre(wet,15,(t,s)=>{
+      const y=start+length*t;
+      const w=profile(Math.min(1,Math.max(0,y)));
+      const drift=.19*Math.sin(5*t+j*1.37)+.13*Math.sin(t*11+j*2);
+      const angle=a+.42*t+.22*s;
+      const reach=w*(.78+drift+s*1.27+(upper?.35:0)*t);
+      return [reach*Math.cos(angle),y,reach*Math.sin(angle)-.055*t*t];
+    },.64-.15*(j%3),.018+.019*(j%4),t=>Math.sin(Math.PI*t)**.81*(1.31-.46*t));
+  }
+  for(let j=0;j<5;j++) {
+    const a=tau*j/5+.21;
+    fibre(wet,11,(t,s)=>{
+      const w=r*(.74+.48*Math.sin(t*2.87+j*.83)+.22*s);
+      return [Math.cos(a+.64*t)*w,-.05+1.38*t,Math.sin(a+.64*t)*w-.07*t];
+    },.48,.019);
   }
 }
 
@@ -196,26 +234,28 @@ export function cutCloth() {
       m.quad(at(t,-w(t)),at(t,w(t)),at(u,w(u)),at(u,-w(u)),0);
     }
   }
-  paint(sleeve,'black',()=>{
-    sleeve.loft([[-0.16,0,0],[0,0.144,0.147],[0.35,0.171,0.152],[0.96,0.152,0.141],[1.14,0.094,0.091]],0,14);
-    for(let i=0; i<9; i++){
-      const a = i*tau/9;
-      const p=(t:number,w:number):V=>[Math.cos(a)*w,t,Math.sin(a)*w];
-      sleeve.tri(p(0,0.117),p(0.67,0.186),p(1.4+0.28*Math.sin(i*11),0.153+0.078*Math.cos(i*8)),0);
+  limbInk(sleeve,true,false);
+  limbInk(cuff,false,false);
+  limbInk(thigh,true,true);
+  limbInk(shin,false,true);
+  // A single comma at each extremity instead of fingers and boot seams.
+  paint(fist,'black',()=>fist.oval([0,0,0],.086,.082,.116,0),.019);
+  paint(palm,'black',()=>palm.stroke([[0,0,-.07],[0,0,.035],[.012,-.02,.128],[.025,-.055,.235]],
+    [.046,.085,.062,.003],0,12),.027);
+  paint(foot,'black',()=>foot.loft([[-.095,0,0,0,.045],[-.081,.086,.147,0,.065],
+    [-.048,.092,.178,0,.079],[.008,.084,.124,0,.032],[.085,.061,.067,0,0],[.135,0,0]],0,17),.024);
+  for(const shape of [foot,palm,fist]) {
+    const wet=new Ink();
+    bleeds.set(shape,wet);
+    for(let j=0;j<7;j++) {
+      const a=tau*j/7;
+      fibre(wet,12,(t,s)=>{
+        const w=(shape===foot?.091:.075)*(.67+.83*s)*Math.sin(Math.PI*t)**.63;
+        return [w*Math.cos(a),w*Math.sin(a)+(shape===foot?-.021:0),
+          (shape===foot?-.20:-.134)+t*((shape===foot?.50:.32)+.04*Math.cos(j*4))];
+      },.59,.034);
     }
-  });
-  paint(cuff,'black',()=>cuff.loft([[-0.12,0.135,0.122],[0.45,0.123,0.1],[1,0.075,0.08]],0,14));
-  paint(fist,'black',()=>fist.oval([0,0,0],0.11,0.113,0.116,0));
-  paint(palm,'black',()=>{
-    palm.oval([0,0,0],0.09,0.078,0.105,0);
-    for(let i=-2;i<3;i++) palm.stroke([[i*0.027,0,0.05],[i*0.071,-0.02,0.22-0.02*i*i]],[0.031,0.016],0,6);
-  });
-  paint(thigh,'black',()=>thigh.loft([[-0.08,0.116,0.1],[0.38,0.167,0.15],[0.78,0.16,0.157],
-    [1.04,0.134,0.137],[1.22,0,0]],0,16));
-  paint(shin,'black',()=>shin.loft([[-0.1,0.114,0.12],[0.23,0.137,0.138],[0.63,0.1,0.105],[1,0.078,0.081]],0,14));
-  paint(shin,'white',()=>shin.loft([[0.62,0.108,0.112],[0.68,0.106,0.108]],255,14));
-  paint(foot,'black',()=>foot.loft([[-0.095,0.118,0.191,0,0.074],[-0.056,0.127,0.216,0,0.09],
-    [0.01,0.119,0.204,0,0.076],[0.1,0.094,0.105],[0.16,0,0]],0,14));
+  }
   paint(edge,'black',()=>{
     edge.stroke([[0,0,-0.24],[0,0,0.14]],0.038,0);
     edge.oval([0,0,0.147],0.144,0.077,0.042,0);
@@ -228,7 +268,5 @@ export function cutCloth() {
   });
   shadeCloth(hem,'hem');
   shadeCloth(coat,'coat');
-  shadeCloth(sleeve,'sleeve');
-  shadeCloth(shin,'shin');
   return {coat,mask,hat,hem,sleeve,cuff,fist,palm,thigh,shin,foot,edge};
 }

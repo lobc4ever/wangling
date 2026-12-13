@@ -524,7 +524,7 @@ export class CourtyardEntry extends Component {
     }
 
     this.paint.begin();
-    this.book.paint(this.paint);
+    this.book.paint(this.paint, body);
     this.paint.end();
   }
 

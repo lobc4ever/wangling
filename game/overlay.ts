@@ -11,6 +11,8 @@ import { add, clamp, HEIGHT, WIDTH } from './field.ts';
 import type { Point, ScreenPoint } from './field.ts';
 import { CHAIN_MS, multiplier } from './score.ts';
 import { ENEMIES, isBoss, isTwin, MINIMUM_MS } from './waves.ts';
+import type { Part } from '../enemy-atlas/assets/Atlas/Ink.ts';
+import { soldierRing, warningCover } from './warning-rings.ts';
 
 export interface Painting {
   polygon?(points: ScreenPoint[], color: string): void;
@@ -40,8 +42,8 @@ function button(p: Painting, box: Box, name: string, sub = '', strong = false) {
   if (sub) p.text(sub, cx, box.y + box.h / 2 + 12, 10, strong ? INK : PALE, 'center');
 }
 
-function arc(run: CourtyardRun, origin: Point, radius: number, start = 0, sweep = Math.PI * 2) {
-  const n=divisions(radius,sweep);
+function arc(run: CourtyardRun, origin: Point, radius: number, start = 0, sweep = Math.PI * 2,
+    n = divisions(radius,sweep)) {
   return Array.from({ length: n+1 }, (_, i) => {
     const theta = start + i * sweep / n;
     return run.camera.project({ x: origin.x + radius * Math.cos(theta), z: origin.z + radius * Math.sin(theta) }, 0.045);
@@ -185,7 +187,8 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
   }
 }
 
-function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning) {
+function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning,
+    cover: ReturnType<typeof warningCover>, later = false) {
   const progress = clamp((run.battle.ms - tell.start) / (tell.impact - tell.start), 0, 1);
   const marker = tell.direction ? add(tell.pos, tell.direction, (tell.reach ?? 0) * 0.5) : tell.pos;
   const pt = run.camera.project(marker);
@@ -225,6 +228,13 @@ function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning) {
     return;
   }
 
+  if (enemy.kind === 'soldier') {
+    // Start at screen noon. 120 chords keep each clipping step below 1.5 px
+    // for the 1.15 m soldier radius and divide evenly into ten pairs of marks.
+    const ring = arc(run,tell.pos,tell.radius,-Math.PI/2-run.camera.yaw,Math.PI*2,120);
+    soldierRing(p,ring,cover,progress,later);
+    return;
+  }
   if (isBoss(enemy.kind)) {
     const teeth = Array.from({ length: 64 }, (_, i) => {
       const angle = i * Math.PI / 32;
@@ -243,7 +253,7 @@ function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning) {
   outlined(arc(run, tell.pos, tell.radius * (1 - 0.7 * progress)), true, isBoss(enemy.kind) ? 4 : 2);
 }
 
-function field(p: Painting, run: CourtyardRun) {
+function field(p: Painting, run: CourtyardRun, hero: Part[]) {
   const battle = run.battle;
   if (battle.ms >= MINIMUM_MS - 2500 && battle.ms < MINIMUM_MS) {
     for (const arrival of battle.arrivals.filter(a => isBoss(a.kind))) {
@@ -320,7 +330,18 @@ function field(p: Painting, run: CourtyardRun) {
     const onField = visible.some(pt => pt.x > 18 && pt.x < WIDTH - 18 && pt.y > 127 && pt.y < 503);
     if (!onField) edgeCue(p, visible[0], '敌军来向');
   }
-  for (const enemy of battle.enemies) for (const tell of warningsFor(enemy)) warning(p,run,enemy,tell);
+  const rings: {enemy: Enemy; tell: Warning}[] = [];
+  for (const enemy of battle.enemies) {
+    for (const tell of warningsFor(enemy)) {
+      if (enemy.kind === 'soldier') rings.push({enemy,tell});
+      else warning(p,run,enemy,tell,[]);
+    }
+  }
+  if (!rings.length) return;
+  const cover = warningCover(run.camera,hero);
+  // Draw the most imminent edge through both crossings. Never sort the battle list.
+  rings.sort((a,b) => b.tell.impact-a.tell.impact || b.enemy.id-a.enemy.id);
+  rings.forEach(({enemy,tell},i) => warning(p,run,enemy,tell,cover,i < rings.length-1));
 }
 
 function hud(p: Painting, run: CourtyardRun) {
@@ -465,9 +486,9 @@ function modal(p: Painting, run: CourtyardRun) {
   p.text(primary, WIDTH / 2, modalButton.y + modalButton.h / 2, 16, WHITE, 'center');
 }
 
-export function paintBattle(p: Painting, run: CourtyardRun) {
+export function paintBattle(p: Painting, run: CourtyardRun, hero: Part[] = []) {
   if (run.battle.phase === 'battle') {
-    field(p, run);
+    field(p, run, hero);
     hud(p, run);
   } else {
     if (run.offer) draft(p, run);

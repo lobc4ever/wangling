@@ -108,8 +108,8 @@ async function start() {
       }
       ctx.setTransform(width / WIDTH, 0, 0, height / HEIGHT, 0, 0);
       ctx.clearRect(0, 0, WIDTH, HEIGHT);
-      world.draw(run);
-      book.paint(draw);
+      const hero = world.draw(run);
+      book.paint(draw, hero);
       canvas.dataset.phase = journey.screen !== 'play' ? journey.screen : run.summary ? 'summary' : run.offer ? 'draft' : run.battle.phase;
       canvas.dataset.stage = String(run.battle.stage.number);
       canvas.dataset.battleMs = String(run.battle.ms);

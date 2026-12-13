@@ -1,5 +1,6 @@
 import { draft, paintBattle } from './overlay.ts';
 import type { Painting } from './overlay.ts';
+import type { Part } from '../enemy-atlas/assets/Atlas/Ink.ts';
 import { draftBoxes } from './controls.ts';
 import type { Box, Button } from './controls.ts';
 import type { ScreenPoint } from './field.ts';
@@ -102,11 +103,11 @@ export class Book {
   }
   background() { this.cancel(); this.journey.background(); }
 
-  paint(p: Painting) {
+  paint(p: Painting, hero?:Part[]) {
     const j = this.journey, run = j.run, b = run.battle;
     const pick = j.screen === 'play' && run.offer && !run.summary;
     if (j.screen === 'play' && !run.summary && (b.phase === 'battle' || b.phase === 'countdown')) {
-      paintBattle(p, run);
+      paintBattle(p, run, hero);
       return;
     }
     if (pick) draft(p, run, false);

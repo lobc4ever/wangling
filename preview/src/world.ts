@@ -281,6 +281,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       renderer.render(layer,lens);
       renderer.clearDepth();
       renderer.render(scene, camera);
+      return body;
     },
   };
 }

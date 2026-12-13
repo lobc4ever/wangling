@@ -39,7 +39,7 @@ function camera() {
     text('0'+(i+1),71,55,'bold 25px Consolas',paper,'center');
     text('无面行者',113,60,'bold 40px KaiTi',ink);
     text(label,320,58,'bold 28px Microsoft YaHei',red);
-    text('v0.9.0-rc.1   /   '+String(t).padStart(4,'0')+' ms',1248,56,'23px Consolas',soft,'right');
+    text('v0.9.0-rc.2   /   '+String(t).padStart(4,'0')+' ms',1248,56,'23px Consolas',soft,'right');
     const titles=['旧版   /   rc.5','真人比例   /   关墨',i===3?'真人比例   /   低档短墨':'真人比例   /   开墨'];
     const colours=[soft,ink,red];
     for(let j=0;j<3;j++){

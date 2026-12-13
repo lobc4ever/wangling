@@ -36,13 +36,13 @@ async function panel([make,Run,paint],canvas,which) {
     if(t)run.update(10);
     command(run,t,scene);
     if(!present){world.step(run);return;}
-    world.draw(run);
+    const hero=world.draw(run);
     const zoom=el('#zoom').checked && !window.captureFrame;
     const height=zoom?742:1280;
     if(canvas.height!==height)canvas.height=height;
     const scale=zoom?720/(scene===3?228:155):2;
     ctx.setTransform(scale,0,0,scale,360-180*scale,height/2-(zoom?345:320)*scale);
-    ctx.drawImage(source,0,0,360,640);paint(ink,run);
+    ctx.drawImage(source,0,0,360,640);paint(ink,run,hero);
     return {count:run.battle.enemies.length,ms:run.battle.ms,view:run.camera.focus};
   };
 }

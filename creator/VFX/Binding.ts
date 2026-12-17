@@ -53,6 +53,12 @@ export class HeroBinding {
     sample() {
         const p = this.pose;
         readFrame(p.root, this.actor);
+        // Root axes drive world-space facing, speed and skill radii. Joint
+        // and prop matrices below must retain actor scale for bind-space
+        // offsets, including the animated collapse of inactive Wash bones.
+        p.root.right.unit();
+        p.root.up.unit();
+        p.root.forward.unit();
         for (let i = 0; i < this.anchors.length; i++) readFrame(p.joints[i], this.anchors[i]);
         readFrame(p.edge, this.edge, true);
         for (let i = 0; i < this.sections.length; i++) readFrame(p.wash[i], this.sections[i], true);

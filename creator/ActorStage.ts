@@ -15,6 +15,27 @@ import type { PerfTelemetry } from './qa/PerfTelemetry';
 import { environment } from '../game/platform.ts';
 
 type Id = 'hero' | EnemyKind;
+// Metres, from boot sole to the highest visible mesh in the bind pose.
+// Ignore the disabled SJ08 FX meshes. Never rescale a recycled unit.
+function stature(source: number, target = source) {
+  return { source, target, scale: target / source };
+}
+export const ACTOR_SIZE: Record<Id, ReturnType<typeof stature>> = {
+  hero: stature(1.963, 1.360),
+  soldier: stature(1.490),
+  bow: stature(1.680),
+  shield: stature(2.120),
+  spear: stature(2.302),
+  captain: stature(2.760),
+  general: stature(3.090),
+  short: stature(3.090),
+  long: stature(3.298),
+  lord: stature(3.563),
+};
+// The same-scale art reference has a ~0.61 m brim. SJ08's 1.684 m
+// diameter would still span 1.17 m after the height correction alone.
+const HEAD_WIDTH = 0.52;
+
 type Actor = {
   loadPath: string; subpackage: string; useBakedAnimation: boolean;
   clips: Record<string,{seconds: number; loop: boolean; fps: number; marks: Record<string, number>}>;
@@ -43,14 +64,18 @@ class Unit {
   readonly rig: SkeletalAnimation;
   readonly sockets = new Map<string,Node>();
   readonly binding?: HeroBinding;
+  private head?: Node;
   clip = '';
   elapsed = 0;
   constructor(readonly kind: Id, readonly meta: Actor, prefab: Prefab, parent: Node, shared: Map<Material,Material>) {
     this.node=instantiate(prefab);
+    const { scale } = ACTOR_SIZE[kind];
+    this.node.setScale(scale, scale, scale);
     this.rig=this.node.getComponent(SkeletalAnimation)!;
     this.rig.useBakedAnimation=meta.useBakedAnimation;
     this.rig.playOnLoad=false;
     if (kind==='hero') {
+      this.node.walk(node => { if (node.name === 'Head') this.head = node; });
       for (const renderer of this.node.getComponentsInChildren(MeshRenderer)) {
         if (/^FX_(Ink|Slash|Flecks)$/.test(renderer.node.name)) renderer.enabled=false;
       }
@@ -76,6 +101,12 @@ class Unit {
       if (socket.target) this.sockets.set(socket.path.split('/').pop()!,socket.target);
     }
     if (kind==='lord' && !this.sockets.has('Relic')) throw Error('Missing baked Relic socket');
+  }
+  sampleHero() {
+    // Animation clips key Head scale at 1. Apply an absolute XZ scale after
+    // blending. Brim inherits it, while the Neck's scarf and sword do not.
+    this.head?.setScale(HEAD_WIDTH, 1, HEAD_WIDTH);
+    return this.binding!.sample();
   }
   play(m: Motion) {
     const state=this.rig.getState(m.clip);
@@ -220,7 +251,7 @@ export class ActorStage {
     this.hero ??= this.take('hero');
     this.hero.play({clip:'Three_Beats',ms:180});
     this.hero.place(b.player.x,b.player.z,0);
-    this.frame.hero={pose:this.hero.binding!.sample(),clip:'Three_Beats',elapsedMs:180,speed:0};
+    this.frame.hero={pose:this.hero.sampleHero(),clip:'Three_Beats',elapsedMs:180,speed:0};
     const warm:Unit[]=[];
     try {
       for (const id of need) if(id!=='hero') {
@@ -238,7 +269,7 @@ export class ActorStage {
       this.frame.hero.clip='Roll';
       this.frame.hero.elapsedMs=140;
       this.frame.hero.speed=12.5;
-      this.frame.hero.pose=this.hero.binding!.sample();
+      this.frame.hero.pose=this.hero.sampleHero();
       this.vfx.render({ms:320,hero:this.frame.hero});
       await drawn();
       this.vfx.reset();
@@ -305,7 +336,7 @@ export class ActorStage {
     }
   }
   late() {
-    this.hero.binding!.sample();
+    this.hero.sampleHero();
     if (this.frame.warden && this.bossUnit) {
       const r=this.boss.root;
       for (let i=0;i<socketNames.length;i++) {

@@ -71,7 +71,11 @@ def prepare(base,actors,editor,out):
 
 def sync(out,rig=None):
     a=out/'assets'
-    shutil.copytree(ROOT/'creator/VFX',a/'VFX',dirs_exist_ok=True,ignore=shutil.ignore_patterns('RigData.*ts'))
+    save(out/'package.json',{**read(out/'package.json'),'version':read(ROOT/'package.json')['version']})
+    shutil.copytree(ROOT/'creator/VFX',a/'VFX',dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns('RigData.*ts','.checks','*.md'))
+    shutil.copytree(ROOT/'assets/InkStages',a/'InkStages',dirs_exist_ok=True)
+    shutil.copy2(ROOT/'assets/InkStages.meta',a)
     if rig:shutil.copy2(rig,a/'VFX/RigData.ts')
     if not (a/'VFX/RigData.ts').is_file():
         sys.exit('Missing private RigData.ts from the approved VFX package')
@@ -86,7 +90,7 @@ def sync(out,rig=None):
             s=s.replace("from '../enemy-atlas/assets/Atlas/","from '../../Atlas/")
             s=re.sub(r"(from '[^']+)\.ts'",r"\1'",s)
             (folder/f.name).write_text(s,encoding='utf8')
-    for f in ('MODLOG.md','docs/MUT-257.md'):
+    for f in ('MODLOG.md','docs/MUT-271.md'):
         if (ROOT/f).exists():shutil.copy2(ROOT/f,out/('README.md' if f.startswith('docs') else f))
 
 if __name__=='__main__':

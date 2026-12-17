@@ -419,30 +419,38 @@ function field(p: Painting, run: CourtyardRun, hero: Part[]) {
 
 function hud(p: Painting, run: CourtyardRun) {
   const b = run.battle;
-  p.rect({ x: 14, y: 17, w: 332, h: 103 }, '#112725ed', 7);
-  p.rect({x:67,y:68,w:262,h:0.8},'#e3c48744');
-  p.rect({x:14,y:32,w:2.5,h:26}, bronze);
-  p.rect({ x: 25, y: 24, w: 29, h: 29 }, '#eef1e52a', 5);
-  p.text('↻', 39.5, 37, 22, WHITE, 'center');
-  p.text('转镜', 39.5, 60, 9, DIM, 'center');
+  // Leave the upper scroll and the gate's moon visible between title and
+  // clock. Keep the full turnBox and the reserved interaction area intact.
+  const wash = '#142020cf';
+  p.rect({ x: 14, y: 15, w: 192, h: 51 }, wash, 6);
+  p.rect({ x: 284, y: 15, w: 62, h: 51 }, wash, 6);
+  p.rect({ x: 14, y: 71, w: 332, h: 25 }, wash, 5);
+  p.rect({ x: 58, y: 24, w: 1, h: 33 }, '#e3c48766');
+  p.rect({ x: 14, y: 28, w: 2.5, h: 24 }, bronze);
+  p.text('↻', 36, 32, 23, WHITE, 'center');
+  p.text('转镜', 36, 53, 10, PALE, 'center');
   const title = b.stage.endless ? '余阵 ' + b.stage.endless + ' 层 · 第 ' + b.stage.number + ' 关'
     : '第 ' + b.stage.number + ' 关  ' + b.stage.name;
-  p.text(title, 67, 37, 17, WHITE);
+  p.text(title, 67, 31, b.stage.endless ? 13 : 15, WHITE);
   const bosses = b.enemies.filter(e => isBoss(e.kind));
   const chapter = b.stage.chapter ?? '初渡';
-  p.text(bosses.length ? bosses.map(e => ENEMIES[e.kind].name + ' ' + e.hp).join('  ·  ') : chapter + '  /  山河卷',
-    67, 58, 11, PALE);
-  p.text(time(b.ms), 330, 37, 18, WHITE, 'right');
-  p.text('气血', 26, 80, 11, PALE);
-  const barWidth = b.shield ? 112 : 132;
-  p.rect({ x: 59, y: 78, w: barWidth, h: 5 }, TRACK, 2);
-  p.rect({ x: 59, y: 78, w: barWidth * b.health / 100, h: 5 }, b.health <= 25 ? '#ffb779' : '#88dfc7', 2);
-  p.text(String(b.health) + (b.shield ? ' +' + b.shield + '盾' : ''), 240, 80, 12, WHITE, 'right');
-  p.text('击破 ' + b.kills + ' / ' + b.arrivals.length, 330, 80, 12, PALE, 'right');
-  p.text('得分  ' + run.total.toLocaleString('zh-CN'), 26, 103, 13, WHITE);
-  const chainText = b.score.chain ? b.score.chain + ' 连  ×' + multiplier(b.score.chain) + '  ·  ' +
-    seconds(CHAIN_MS - (b.ms - b.score.lastKill)) + '秒' : '目标 ' + time(b.targetMs);
-  p.text(chainText, 330, 103, 12, PALE, 'right');
+  p.text(bosses.length ? bosses.map(e => ENEMIES[e.kind].name + ' ' + e.hp).join(' · ') : chapter + '  /  山河卷',
+    67, 52, bosses.length > 1 ? 10 : 11, PALE);
+  p.text(time(b.ms), 315, 31, 16, WHITE, 'center');
+  p.text('目标 ' + time(b.targetMs), 315, 52, 10, PALE, 'center');
+  p.text('气血', 23, 83, 11, PALE);
+  const barWidth = b.shield ? 51 : 83;
+  p.rect({ x: 51, y: 81, w: barWidth, h: 5 }, TRACK, 2);
+  p.rect({ x: 51, y: 81, w: barWidth * b.health / 100, h: 5 }, b.health <= 25 ? '#ffb779' : '#88dfc7', 2);
+  p.text(String(b.health) + (b.shield ? ' +' + b.shield + '盾' : ''), 160, 83, 11, WHITE, 'right');
+  p.text('得分  ' + run.total.toLocaleString('zh-CN'), 175, 83, 11, WHITE);
+  p.text('击破 ' + b.kills + '/' + b.arrivals.length, 337, 83, 11, PALE, 'right');
+  if (b.score.chain) {
+    const chainText = b.score.chain + ' 连  ×' + multiplier(b.score.chain) + '  ·  ' +
+      seconds(CHAIN_MS - (b.ms - b.score.lastKill)) + '秒';
+    p.rect({ x: 218, y: 100, w: 128, h: 20 }, wash, 5);
+    p.text(chainText, 337, 110, 11, '#f1d29e', 'right');
+  }
 
   const skills = [['闪身', 'roll'], ['弦月', 'crescent'], ['蓄斩', 'charge']] as const;
   p.rect({ x: 14, y: 527, w: 332, h: 34 }, '#112725ed', 6);

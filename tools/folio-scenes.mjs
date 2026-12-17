@@ -6,8 +6,9 @@ export const scenes=[
  ['迎敌连斩','向前掠入敌群，接三段自动连击，再横划弦月。',800,1800],
  ['二十四敌','近身预警中连续换向、闪身、挥斩。训练敌人提高耐久。',780,2040],
 ];
-export function reset(run,index){
+export function reset(run,index,stage=1){
   run.restart();
+  if(stage!==1){run.stageIndex=stage-1;run.enterBattle();}
   const b=run.battle;
   if(index<2) {
     b.enemies.length=0;b.effects.length=0;

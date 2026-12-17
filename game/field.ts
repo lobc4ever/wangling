@@ -58,6 +58,8 @@ export class FollowCamera {
     this.follow(this.tracked);
   }
 
+  get usesBattleLens() { return this.perspective; }
+
   get eye() {
     const offset = BATTLE_LENS.distance * cosPitch;
     const back = this.back;

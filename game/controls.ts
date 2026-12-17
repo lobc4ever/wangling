@@ -1,4 +1,4 @@
-import type { BattleResult, Signal } from './battle.ts';
+import type { BattleResult, Effect, Signal } from './battle.ts';
 import { CourtyardBattle, markHeight } from './battle.ts';
 import { Draft, linked, PAIRS } from './cards.ts';
 import type { Pick, Random } from './cards.ts';
@@ -59,6 +59,25 @@ export class CourtyardRun {
   reducedEffects = false;
   ink:'off'|'mid'|'high'='high';
   private stageIndex = 0;
+  private impact?: { cast: Effect; start: number; hold: number; shake: number };
+
+  // Invoked after drawing the first frame of the expanding wave. A dropped
+  // frame must never cause a second hit or rewind a warning / cooldown.
+  readonly onShockImpact = (at: number, hold: number, shake: number) => {
+    const { action, ms } = this.battle;
+    if (action?.kind !== 'shock' || this.impact?.cast === action || ms < at || ms - at > 80) return;
+    this.impact = { cast: action, start: ms, hold, shake };
+  };
+
+  get shockPoseAge() {
+    const p = this.impact;
+    if (!p || p.cast !== this.battle.action) return;
+    const elapsed = this.battle.ms - p.start;
+    if (elapsed < 0 || elapsed >= p.hold + 160) return;
+    // Hold the sampled pose, then catch up smoothly before recovery ends.
+    return this.battle.ms - p.cast.at - Math.min(elapsed, p.hold) *
+      clamp(1 - (elapsed - p.hold) / 160, 0, 1);
+  }
 
   private readonly onResult?: (result: BattleResult) => void;
   private readonly random: Random;
@@ -220,6 +239,7 @@ export class CourtyardRun {
     this.cancel();
     this.notice = '';
     this.noticeUntil = 0;
+    this.impact = undefined;
     this.battle = this.makeBattle();
     this.camera.yaw = 0;
     this.camera.follow(this.battle.player);
@@ -230,7 +250,15 @@ export class CourtyardRun {
     this.battle.advance(clamp(ms, 0, 100));
     this.camera.follow(this.battle.player);
     const a = this.battle.action;
-    if (!this.reducedEffects && a && (a.hold ?? 0) >= 45 && this.battle.ms - a.at < 90 &&
+    if (a?.kind === 'shock' && this.camera.usesBattleLens) {
+      const p = this.impact;
+      if (p && p.cast === a && !this.reducedEffects && this.ink !== 'off' &&
+          !this.battle.enemies.some(e => e.warning || e.secondWarning)) {
+        const t = (this.battle.ms - p.start) / 105;
+        if (t >= 0 && t < 1) this.camera.focus = add(this.camera.focus, this.camera.right,
+          p.shake * (1 - t) ** 2 * Math.cos(t * 9));
+      }
+    } else if (!this.reducedEffects && a && (a.hold ?? 0) >= 45 && this.battle.ms - a.at < 90 &&
         !this.battle.enemies.some(e => e.warning)) {
       const amplitude = (a.kind === 'execute' || a.kind === 'shock' ? 3 : 2) / METRE;
       const t = (this.battle.ms - a.at) / 90;

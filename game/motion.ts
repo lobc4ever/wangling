@@ -25,7 +25,7 @@ function skillMotion(kind: keyof typeof skills, age: number) {
 
 // Sample from the simulation clock, including the restored roll and the contact
 // that actually landed. Pausing or missing a render cannot advance a hit.
-export function heroMotion(b: CourtyardBattle): Motion {
+export function heroMotion(b: CourtyardBattle, shockPoseAge?: number): Motion {
   const a = b.action, age = a ? b.ms - a.at : Infinity;
   if (b.rollStart !== undefined) return at('Roll', (b.ms - b.rollStart) * 405 / 240);
   if (a?.kind === 'roll' && age < 515) return at('Roll', 405 + age - 240);
@@ -36,7 +36,7 @@ export function heroMotion(b: CourtyardBattle): Motion {
     return at(attack, age + contacts[a.beat ?? 0]);
   }
   if (a && (a.kind==='crescent' || a.kind==='charge' || a.kind==='shock' || a.kind==='execute')) {
-    const skill=skillMotion(a.kind,age);
+    const skill=skillMotion(a.kind,a.kind==='shock' ? shockPoseAge ?? age : age);
     if (skill) return skill;
   }
   if (b.chargeAt !== null) return {clip:'Three_Beats',ms:525+Math.min(98,(b.ms-b.chargeAt)*.12),skillPose:true};

@@ -1,13 +1,13 @@
 {
   "name": "yanjin-courtyard",
-  "version": "0.10.0-rc.1",
+  "version": "0.10.0-rc.2",
   "private": true,
   "type": "module",
   "engines": {
     "node": ">=24"
   },
   "scripts": {
-    "test": "node --test test/*.test.ts",
+    "test": "node --test test/*.test.ts creator/VFX/.checks/skills.test.mjs",
     "check": "tsc -p tsconfig.json",
     "preview": "vite --config preview/vite.config.ts",
     "serve": "vite preview --config preview/vite.config.ts --host 127.0.0.1",

@@ -3,6 +3,7 @@ import {
   Material, MeshRenderer, Node, Prefab, SkeletalAnimation, SkinnedMeshRenderer,
 } from 'cc';
 import type { CourtyardBattle, Enemy } from '../game/battle.ts';
+import type { CourtyardRun } from '../game/controls.ts';
 import type { EnemyKind } from '../game/waves.ts';
 import { heroMotion, enemyMotion } from '../game/motion.ts';
 import type { Motion } from '../game/motion.ts';
@@ -156,7 +157,6 @@ export class ActorStage {
   private boss: WardenState={ root:new Frame(), clip:'Idle_P1',elapsedMs:0,layout:COURTYARD_LANES,guides:false };
   private anchors=socketNames.map(()=>new V());
   private bossUnit?: Unit;
-  private crescent={root:new Frame(),elapsedMs:0,radius:3.6,degrees:140,holdMs:0};
   private frame: DrawFrame={ms:0};
   private battle?: CourtyardBattle;
   private signature='';
@@ -282,13 +282,17 @@ export class ActorStage {
     this.attempt=0;
   }
   reset() { this.battle=undefined; this.vfx.reset(); }
-  update(b:CourtyardBattle,hall:boolean) {
+  update(b:CourtyardBattle,hall:boolean,run?:CourtyardRun) {
     if (b!==this.battle) { this.clearUnits(); this.battle=b; }
     const f=this.frame;
     f.ms=b.ms;
     f.warden=f.crescent=null;
     f.enemies=hall?undefined:b.enemies;
-    const action=hall?{clip:'Rest',ms:0}:heroMotion(b);
+    f.skills=hall?undefined:b.effects;
+    f.chargeAt=hall?null:b.chargeAt;
+    f.onShockImpact=hall?undefined:run?.onShockImpact;
+    const action:Motion=hall?{clip:'Rest',ms:0}:heroMotion(b,run?.shockPoseAge);
+    f.hero!.skillPose=!!action.skillPose;
     this.hero.play(action);
     this.hero.place(b.player.x,b.player.z,hall?0:Math.atan2(b.facing.x,b.facing.z));
     f.hero!.clip=action.clip;
@@ -296,15 +300,6 @@ export class ActorStage {
     f.hero!.speed=hall?0:b.rollStart!==undefined?12.5:b.walking?5:0;
     if (hall) return;
     for(const cut of b.effects) {
-      if(cut.kind==='crescent' && b.ms-cut.at<266) {
-        const c=this.crescent;
-        c.root.set(cut.pos.x,0,cut.pos.z,Math.PI/2-cut.angle);
-        c.elapsedMs=b.ms-cut.at;
-        c.radius=cut.radius;
-        c.holdMs=cut.hold ?? 0;
-        f.crescent=c;
-        if(b.action===cut) f.hero!.clip='Crescent';
-      }
       for(const hit of cut.contacts ?? []) if(hit.fallen) this.fallen.set(hit.id,hit.fallen);
     }
     for (const [id,e] of this.fallen) {

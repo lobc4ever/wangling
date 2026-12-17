@@ -1,7 +1,7 @@
 import {
   _decorator, Camera, Canvas, Color, Component, EventKeyboard, EventTouch, Game, game,
   director, EffectAsset, input, Input, KeyCode, Layers, Node, Rect, screen, sys, UITransform, Vec3, view,
-  Material, Mesh, MeshRenderer, Texture2D, Sprite, SpriteFrame, utils,
+  Texture2D, Sprite, SpriteFrame,
 } from 'cc';
 import { Book } from '../game/book.ts';
 import { markHeight } from '../game/battle.ts';
@@ -15,23 +15,8 @@ import { ACTOR_SIZE, ActorStage } from './ActorStage';
 import { CanvasPainting } from './CanvasPainting';
 import { PerfTelemetry } from './qa/PerfTelemetry';
 import { cocosTelemetryHost } from './qa/CocosTelemetryHost';
-import { groundArt, sheet } from '../game/terrain.ts';
-import { landscape } from '../game/scenery.ts';
+import { InkStageRenderer } from './InkStageRenderer';
 const { ccclass } = _decorator;
-const COLOR_CACHE = new Map<string, Color>();
-function color(hex: string) {
-  let converted = COLOR_CACHE.get(hex);
-  if (!converted) {
-    converted = new Color();
-    Color.fromHEX(converted, hex);
-    COLOR_CACHE.set(hex, converted);
-  }
-  return converted;
-}
-
-const WASH = 1 << 12;
-const BACKGROUND = 1 << 11;
-
 // World metres to the top of the mesh, then a fixed UI gap in portrait
 // points. Reuse the two records per kind across enemies and frames.
 const headMarkers = new Map((Object.keys(ENEMIES) as EnemyKind[]).map(kind => {
@@ -76,7 +61,6 @@ export class CourtyardEntry extends Component {
   private wasDown=false;
   private rolling=false;
   private panelAt=0;
-  private lastSceneTime=-1;
   private stats!: ReturnType<typeof cocosTelemetryHost>;
   readonly launchAt=performance.now();
   telemetry!: PerfTelemetry;
@@ -94,19 +78,7 @@ export class CourtyardEntry extends Component {
     this.api.setPreferredFramesPerSecond?.(fps);
     director.root!.pipeline.shadingScale=Math.min(1,(this.lowDevice?1.5:2)/screen.devicePixelRatio);
   };
-  private washCamera!: Camera;
-  // Identity transform in world metres. InkStageRenderer can replace the
-  // temporary ground here. Assign BACKGROUND to each renderable descendant.
-  readonly backgroundRoot = new Node('InkStageRoot');
-  private backgroundCamera!: Camera;
-  private washNode!: Node;
-  private wash!: CanvasPainting;
-  private terrain!: Node;
-  private paper?: Texture2D;
-  private groundMesh?: Mesh;
-  private groundMaterial?: Material;
-  private lastYaw = NaN;
-  private model = '';
+  private scenery!: InkStageRenderer;
   private actors!: Node;
   private hudNode!: Node;
   private displayNode!: Node;
@@ -125,42 +97,10 @@ export class CourtyardEntry extends Component {
     if (!camera || !this.ink) throw Error('缺少主镜头或水墨材质');
     this.battleCamera = camera;
     configureLens(camera);
-    camera.visibility &= ~(Layers.Enum.UI_2D | WASH | BACKGROUND);
-    // Ink.effect pushes warning Z to W. Clear scenery depth before actors
-    // and warnings, while keeping the same pose, lens and viewport.
-    const backdrop = new Node('景物镜头');
-    this.node.addChild(backdrop);
-    this.backgroundCamera = backdrop.addComponent(Camera);
-    configureLens(this.backgroundCamera);
-    this.backgroundCamera.visibility = BACKGROUND;
-    this.backgroundCamera.priority = -3;
-    this.backgroundCamera.clearColor = color(sheet.mist);
-    this.backgroundCamera.clearFlags = Camera.ClearFlag.SOLID_COLOR;
-    this.backgroundRoot.layer = BACKGROUND;
-    scene.addChild(this.backgroundRoot);
-    this.terrain = new Node('地貌');
-    this.terrain.layer = BACKGROUND;
-    this.backgroundRoot.addChild(this.terrain);
-    const washLens = new Node('设色');
-    scene.addChild(washLens);
-    this.washCamera = washLens.addComponent(Camera);
-    this.washCamera.projection = Camera.ProjectionType.ORTHO;
-    this.washCamera.orthoHeight = HEIGHT/2;
-    this.washCamera.visibility = WASH;
-    this.washCamera.priority = -2;
-    this.washCamera.clearFlags = Camera.ClearFlag.DEPTH_ONLY;
+    camera.visibility &= ~Layers.Enum.UI_2D;
     camera.priority = 0;
-    camera.clearFlags = Camera.ClearFlag.DEPTH_ONLY;
-    this.washCamera.node.setPosition(0, 0, 12);
-    this.washNode = new Node('景深');
-    this.washNode.layer = WASH;
-    this.washNode.addComponent(UITransform).setContentSize(WIDTH, HEIGHT);
-    const washCanvas = this.washNode.addComponent(Canvas);
-    washCanvas.alignCanvasWithScreen = false;
-    washCanvas.cameraComponent = this.washCamera;
-    scene.addChild(this.washNode);
-    this.washNode.setPosition(0, 0, 0);
-    this.wash = new CanvasPainting(this.washNode,1);
+    // The scroll draws first, preserving colour but clearing depth for actors and tells.
+    this.scenery = new InkStageRenderer(camera);
     this.actors = new Node('战斗角色');
     scene.addChild(this.actors);
 
@@ -170,7 +110,7 @@ export class CourtyardEntry extends Component {
     bars.visibility = 0;
     bars.priority = -10;
     bars.clearFlags = Camera.ClearFlag.SOLID_COLOR;
-    bars.clearColor = color('#19201f');
+    bars.clearColor = new Color(25,32,31,255);
 
     this.displayNode = new Node('战况镜头');
     scene.addChild(this.displayNode);
@@ -231,16 +171,12 @@ export class CourtyardEntry extends Component {
   onDestroy() {
     this.telemetry?.disable();
     this.stage?.dispose();
-    this.wash?.destroy();
+    this.scenery?.dispose();
     this.paint?.destroy();
-    this.paper?.destroy();
-    this.groundMesh?.destroy();
-    this.groundMaterial?.destroy();
     this.journey.dispose();
     this.boardFrame?.destroy();
     this.texture?.destroy();
-    for (const node of [this.hudNode, this.actors, this.displayNode, this.barsNode, this.washCamera?.node, this.washNode,
-      this.backgroundRoot, this.backgroundCamera?.node]) {
+    for (const node of [this.hudNode, this.actors, this.displayNode, this.barsNode]) {
       if (node?.isValid) node.destroy();
     }
   }
@@ -259,10 +195,12 @@ export class CourtyardEntry extends Component {
     this.loadingPage();
     try {
       this.cameraPose();
-      this.drawTerrain();
-      await this.stage.prepare(this.run.battle,hall);
+      const battle = this.run.battle;
+      await this.scenery.prepare(battle.stage);
+      if (!this.isValid || this.run.battle !== battle) return;
+      await this.stage.prepare(battle,hall);
+      if (!this.isValid || this.run.battle !== battle) return;
       this.api?.triggerGC?.();
-      this.lastSceneTime=-1;
       this.telemetry.markFirstScreen();
     } catch(error) {
       if(this.isValid) {
@@ -285,13 +223,12 @@ export class CourtyardEntry extends Component {
     const b=this.run.battle;
     if(this.journey.screen==='hall') this.hiddenHall=true;
     else if(this.journey.screen==='play') this.hiddenHall=false;
-    if (!this.stage.matches(b,this.hiddenHall)) {
+    if (!this.stage.matches(b,this.hiddenHall) || this.scenery.model !== b.stage.model) {
       void this.prepare(this.hiddenHall);
       return;
     }
     if (this.lastBattle!==b || (this.wasDown && !this.run.down)) {
       this.lastBattle=b;
-      this.lastSceneTime=-1;
       this.stage.reset();
     }
     this.wasDown=this.run.down;
@@ -303,8 +240,10 @@ export class CourtyardEntry extends Component {
       else this.telemetry.markFlashEnd();
       this.rolling=flash;
     }
-    this.stage.vfx.setQuality(this.run.ink==='mid'?'medium':this.run.ink,
-      this.run.reducedEffects || this.lowDevice || this.memoryPressure);
+    const quality = this.run.ink === 'mid' ? 'medium' : this.run.ink;
+    const reduced = this.run.reducedEffects || this.lowDevice || this.memoryPressure;
+    this.stage.vfx.setQuality(quality, reduced);
+    this.scenery.setQuality(quality, reduced);
     this.render();
     this.drawBoard(dt);
     if(this.diagnostics && performance.now()>=this.panelAt) {
@@ -378,9 +317,7 @@ export class CourtyardEntry extends Component {
     const { left, top, scale } = this.viewport;
     const rect = new Rect(left / width, (height - top - HEIGHT * scale) / height, WIDTH * scale / width, HEIGHT * scale / height);
     this.battleCamera.rect = rect;
-    this.backgroundCamera.rect = rect.clone();
     this.displayCamera.rect = rect.clone();
-    this.washCamera.rect = rect.clone();
   }
 
   private coordinates(event: EventTouch) {
@@ -425,39 +362,6 @@ export class CourtyardEntry extends Component {
     }
   }
 
-  private drawTerrain() {
-    const { stage } = this.run.battle;
-    if (stage.model !== this.model) {
-      this.model = stage.model;
-      try {
-        const canvas = document.createElement('canvas');
-        groundArt(canvas,stage);
-        if (!this.paper) {
-          this.paper = new Texture2D();
-          this.paper.reset({ width: canvas.width, height: canvas.height });
-          const x = sheet.width / 2, north = sheet.z - sheet.height / 2, south = sheet.z + sheet.height / 2;
-          this.groundMesh = utils.MeshUtils.createMesh({
-            positions: [-x,0,north, x,0,north, -x,0,south, x,0,south],
-            uvs: [0,0, 1,0, 0,1, 1,1],
-            indices: [0,2,1, 1,2,3],
-          });
-          this.groundMaterial = new Material();
-          this.groundMaterial.initialize({effectName:'builtin-unlit', defines:{USE_TEXTURE:true}});
-          this.groundMaterial.setProperty('mainTexture',this.paper);
-          const mesh = this.terrain.addComponent(MeshRenderer);
-          mesh.mesh = this.groundMesh;
-          mesh.setSharedMaterial(this.groundMaterial,0);
-        }
-        this.paper.uploadData(canvas);
-        canvas.width = canvas.height = 1;
-        this.terrain.active = true;
-      } catch (error) {
-        this.terrain.active = false;
-        console.warn('无法创建地貌画布，使用简化地面',error);
-      }
-    }
-  }
-
   private cameraPose() {
     const { eye, focus } = this.run.camera;
     this.node.setPosition(eye.x, eye.y, eye.z);
@@ -468,39 +372,17 @@ export class CourtyardEntry extends Component {
   private render() {
     const b=this.run.battle;
     this.cameraPose();
-    this.stage.update(b,this.hiddenHall);
+    this.scenery.update(b);
+    this.stage.update(b,this.hiddenHall,this.run);
     for (const e of b.enemies) {
       const marked = b.marked(e);
       if (!marked && e.hp === e.maxHp) continue;
       const anchors = headMarkers.get(e.kind)!;
       this.run.camera.headMarkers.set(e.pos, marked ? anchors.execute : anchors.health);
     }
-    this.drawTerrain();
-    if(this.lastSceneTime<0 || b.ms-this.lastSceneTime>=50 || b.ms<this.lastSceneTime || this.lastYaw!==this.run.camera.yaw) {
-      this.lastYaw=this.run.camera.yaw;
-      this.lastSceneTime=b.ms;
-      this.drawScenery();
-    }
     this.paint.begin();
     this.book.paint(this.paint);
     this.paint.end();
   }
 
-  private drawScenery() {
-    const b=this.run.battle;
-    this.wash.begin();
-    if (!this.terrain.active) {
-      const slab = (b: typeof this.run.battle.stage.bounds, ink:string) => {
-        this.wash.polygon([{x:b.left,z:b.north},{x:b.right,z:b.north},{x:b.right,z:b.south},{x:b.left,z:b.south}]
-          .map(v=>this.run.camera.project(v)),ink);
-      };
-      slab(b.stage.bounds,'#bcc8b1');
-      for (const obstacle of b.stage.obstacles) slab(obstacle,'#43382b');
-    }
-    landscape(this.wash, this.run);
-    const foot = this.run.camera.project(b.player);
-    this.wash.rect({x:foot.x-10, y:foot.y-3.5, w:20, h:7}, '#11252042', 3.5);
-    this.wash.rect({x:foot.x-6, y:foot.y-2, w:12, h:4}, '#09191754', 2);
-    this.wash.end();
-  }
 }

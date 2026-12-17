@@ -7,6 +7,7 @@ import type { Box } from '../game/controls.ts';
 // One persistent surface and one quad per camera. Never rebuild UI geometry on a combat frame.
 export class CanvasPainting implements Painting {
   readonly worldVfx = true;
+  readonly worldSkills = true;
   readonly node: Node;
   private readonly canvas = document.createElement('canvas');
   private readonly pen: CanvasRenderingContext2D;

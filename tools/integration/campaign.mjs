@@ -16,6 +16,9 @@ export async function run({page,output,capture}) {
       j.action('quality');
       await new Promise(ok=>cc.director.once(cc.Director.EVENT_AFTER_DRAW,()=>ok()));
       if((r.reducedEffects?'low':r.ink)!==target)throw Error('settings '+target);
+      const quality=target==='mid'?'medium':target;
+      if(entry.stage.vfx.quality!==quality || entry.scenery.quality!==(target==='off'?'low':quality))
+        throw Error('Renderer setting '+target);
     }
     j.action('back');
     j.update=()=>{};
@@ -27,6 +30,7 @@ export async function run({page,output,capture}) {
     const row=await page.evaluate(async n=>{
       if(entry.failed)throw Error('Failed to load '+n);
       const r=entry.run,b=r.battle;
+      if(entry.scenery.model!==b.stage.model) throw Error('Landscape mismatch '+n);
       let peak=0;
       const kinds=new Set();
       const clips=new Set();
@@ -41,7 +45,7 @@ export async function run({page,output,capture}) {
         frames++;
         for(const u of entry.stage.units.values())clips.add(u.kind+'/'+u.clip);
       }
-      return {stage:b.stage.number,ms:b.ms,phase:b.phase,kills:b.kills,target:b.arrivals.length,live:b.enemies.length,
+      return {stage:b.stage.number,model:entry.scenery.model,ms:b.ms,phase:b.phase,kills:b.kills,target:b.arrivals.length,live:b.enemies.length,
         pending:b.pending,revive:r.reviveUsed,peak,kinds:[...kinds],clips:[...clips],frames,bundles:[...entry.stage.bundles.keys()]};
     },n);
     rows.push(row);

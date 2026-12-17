@@ -1,7 +1,7 @@
 """Creator 3.8.7 only. Never modify editor output or the approved actor inputs."""
 import sys, json, os, shutil, subprocess, struct, re
 from pathlib import Path
-from PIL import Image
+from PIL import Image, ImageChops
 from importlib.util import spec_from_file_location, module_from_spec
 
 project,actors,dst=map(lambda s:Path(s).resolve(),sys.argv[1:4])
@@ -64,15 +64,23 @@ def image_pair(file):
     info=load(meta)[5][0]
     assert info['fmt']==('7@93_0' if block==6 else '7@96_0'),info
     # Creator's pngquant may emit indexed PNGs. Re-encode the fallback from
-    # the original without palette loss, with a real fourth component.
+    # the original with a real fourth component at the rc.1 dimensions.
     im=Image.open(source).convert('RGBA')
     assert list(im.size)==astc
     cap=640 if block==6 else 448
     if role=='hero':cap=768
     im.thumbnail((cap,cap),Image.Resampling.LANCZOS)
-    im.save(file,optimize=True)
+    # Preserve the hero and every ASTC. Round only enemy fallback RGB,
+    # retaining alpha exactly, including silhouettes used for depth testing.
+    ramp=[min(255,8*((i+4)//8)) for i in range(256)]
+    fallback=im if role=='hero' else im.point(ramp*3+list(range(256)))
+    fallback.save(file,optimize=True)
+    with Image.open(file) as decoded:
+        assert decoded.mode=='RGBA' and decoded.size==im.size
+        error=[hi for lo,hi in ImageChops.difference(im,decoded).getextrema()]
+        assert error[3]==0 and max(error)<=(0 if role=='hero' else 4)
     assert file.read_bytes()[25]==6
-    return dict(role=role,id=file.stem,block=block,astc=astc,rgba=im.size,fmt=info['fmt'])
+    return dict(role=role,id=file.stem,block=block,astc=astc,rgba=im.size,fmt=info['fmt'],maxError=error)
 for platform,folder in [('courtyard','Web'),('wechatgame','WeChat')]:
     wx=platform=='wechatgame'
     out=dst/folder

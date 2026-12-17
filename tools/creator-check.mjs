@@ -18,7 +18,7 @@ const server=createServer(async(req,res)=>{
   try {
     const path=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
     if(path==='/favicon.ico') return res.writeHead(204).end();
-    const base=paired && /^\/assets\/act\d{2}\//.test(path)?resolve(wxDir):root;
+    const base=paired && /^\/assets\/(act\d{2}|mountains)\//.test(path)?resolve(wxDir):root;
     const f=resolve(base,'.'+(path==='/'?'/index.html':path));
     if(!f.startsWith(base+sep)) throw Error('path');
     if(base!==root)requested.add(path);
@@ -31,7 +31,7 @@ let browser;
 const errors=[];
 try {
   browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding']});
-  const page=await browser.newPage({viewport:{width:360,height:640},hasTouch:true,isMobile:true,deviceScaleFactor:1});
+  const page=await browser.newPage({viewport:{width:360,height:640},hasTouch:true,isMobile:true,deviceScaleFactor:mode==='visual'?2:1});
   const log=[];
   page.on('pageerror',e=>{if(errors.length<10)console.log('EXCEPTION',e.stack?.slice(0,950));errors.push(String(e));});
   page.on('console',m=>{
@@ -97,12 +97,12 @@ try {
       await page.waitForTimeout(900);
       await capture(mode+'-cut');
     }
-    if(['trace','warnings','bench','campaign','reel'].includes(mode)) {
+    if(['trace','warnings','bench','campaign','reel','visual'].includes(mode)) {
       const task=await import('./integration/'+(mode==='reel'?'trace':mode)+'.mjs');
       await task.run({page,manifest,output,capture,stats,dest,browser,reel:mode==='reel'});
     }
     if(paired) {
-      assert.deepEqual(await page.evaluate(()=>calls),['act01','ink0']);
+      assert.deepEqual(await page.evaluate(()=>calls),['mountains','act01','ink0']);
       const {run}=await import('./integration/trace.mjs');
       await run({page,manifest,output,capture});
       const result=await page.evaluate(async()=>{
@@ -114,22 +114,36 @@ try {
         const pool=entry.stage.pool.size;
         pressure();
         await tick();
-        return {calls,panel,pool,remaining:entry.stage.pool.size,quality:entry.stage.vfx.quality,gc:collected-before};
+        return {calls,panel,pool,remaining:entry.stage.pool.size,quality:entry.stage.vfx.quality,
+          background:entry.scenery.quality,gc:collected-before};
       });
       // Let the 500 ms panel refresh before recording the new quality.
       await page.waitForTimeout(600);
       await capture('memory');
+      result.models=await page.evaluate(async()=>{
+        const r=entry.run, models=[];
+        for(let n=1;n<=5;n++) {
+          r.stageIndex=n-1;
+          r.enterBattle();
+          do { await tick(); } while(!entry.failed && (entry.loading || entry.lastBattle!==r.battle));
+          if(entry.failed || entry.scenery.model!==r.battle.stage.model) throw Error('Landscape '+n);
+          models.push(entry.scenery.model);
+        }
+        return models;
+      });
       const textures=[...requested].filter(p=>/\.(png|astc)$/.test(p));
-      await output('pairs.json',{...result,textures,host:'Web + simulated wx API, actual WeChat actor files'});
-      assert.equal(packages.length,12);
+      await output('pairs.json',{...result,textures,host:'Web + simulated wx API, actual WeChat actor and scenery files'});
+      assert.equal(packages.length,13);
+      assert.equal(result.background,'low');
+      assert.equal(result.calls.filter(n=>n==='mountains').length,1);
       assert.deepEqual(new Set(result.calls),new Set(packages.map(p=>p.name)));
-      for(let i=0;i<result.calls.length;i+=2) {
+      for(let i=1;i<result.calls.length;i+=2) {
         const p=packages.findIndex(g=>g.name===result.calls[i]);
         assert.equal(p%2,0);
         assert.equal(result.calls[i+1],packages[p+1].name);
       }
       assert.ok(result.panel && result.pool>0 && result.remaining===0 && result.gc===1 && result.quality==='low');
-      assert.equal(textures.length,13);
+      assert.equal(textures.length,18);
     }
   } catch(e) {
     await capture(mode+'-error');

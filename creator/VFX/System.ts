@@ -3,6 +3,7 @@ import { HeroPose, Water, MAX_PARCELS } from './Water';
 import { Slash, Crescent } from './Slash';
 import { LaneLayout, Warden } from './Warden';
 import { Tell, Warnings, EnemyTells } from './Warnings';
+import { HeroSkills, SkillEffect, ShockImpact } from './HeroSkills';
 
 export function selectQuality(preference: Quality, webGL1: boolean, reduced = false): Quality {
     if (preference === 'off') return 'off';
@@ -14,6 +15,8 @@ export interface HeroState {
     clip: string;
     elapsedMs: number;
     speed: number;
+    /** The actor is sampling a skill or charging pose from Three_Beats. */
+    skillPose?: boolean;
 }
 export interface WardenState {
     root: Frame;
@@ -32,6 +35,10 @@ export interface DrawFrame {
     hero?: HeroState | null;
     warden?: WardenState | null;
     crescent?: Crescent | null;
+    /** Pass battle.effects directly. Supersedes the legacy single crescent. */
+    skills?: readonly SkillEffect[];
+    chargeAt?: number | null;
+    onShockImpact?: ShockImpact;
     enemies?: readonly EnemyTells[];
     warnings?: readonly Tell[];
 }
@@ -44,11 +51,13 @@ export class InkSystem {
     readonly warden = new Warden(this.geometry, this.view);
     readonly water = new Water(this.field, this.geometry, this.view);
     readonly slash = new Slash(this.geometry, this.water, this.view);
+    readonly skills = new HeroSkills(this.geometry, this.view, this.slash);
     quality: Quality = 'high';
     reset() {
         this.geometry.reset();
         this.warnings.reset();
         this.water.reset();
+        this.skills.reset();
         this.warden.eventMask = this.slash.beat = 0;
     }
     draw(f: DrawFrame) {
@@ -66,11 +75,12 @@ export class InkSystem {
         if (b?.guides) this.warden.guides(b.clip, b.elapsedMs, f.ms, b.root, w, b.layout, b.disabledSides);
         if (h) {
             this.water.begin(h.pose, f.ms, h.clip, h.elapsedMs, h.speed, q);
-            this.slash.hero(h.pose, h.clip, h.elapsedMs, q);
+            if (!h.skillPose) this.slash.hero(h.pose, h.clip, h.elapsedMs, q);
             this.water.emit();
         } else this.water.reset();
-        if (f.crescent) this.slash.crescent(f.crescent, q);
+        if (!f.skills && f.crescent) this.slash.crescent(f.crescent, q);
         if (b) this.warden.draw(b.clip, b.elapsedMs, b.root, q, b.layout, b.disabledSides, b.sockets);
+        this.skills.draw(f.ms, q, f.skills, f.chargeAt, h?.pose.root, f.onShockImpact, g.capacity - w.reserve);
         w.flush(f.ms);
     }
 }

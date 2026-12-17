@@ -1,7 +1,7 @@
 import { spatter } from './brush.ts';
 import { divisions, scroll } from './calligraphy.ts';
 import { wetStroke, soak, tint } from './wash.ts';
-import { ringArc, sweepArc } from './ink-particles.ts';
+import { sweepArc } from './ink-particles.ts';
 import { CRESCENT_DEGREES, markHeight, warningsFor } from './battle.ts';
 import type { Effect, Enemy, Warning } from './battle.ts';
 import { CARDS, linked, ORDERS, PAIRS } from './cards.ts';
@@ -16,6 +16,8 @@ import { soldierRing, warningCover } from './warning-rings.ts';
 
 export interface Painting {
   readonly worldVfx?: boolean;
+  /** Set only when the world renderer receives battle.effects as DrawFrame.skills. */
+  readonly worldSkills?: boolean;
   polygon?(points: ScreenPoint[], color: string): void;
   rect(box: Box, color: string, radius?: number): void;
   path(points: ScreenPoint[], color: string, width: number, close?: boolean): void;
@@ -49,6 +51,47 @@ function arc(run: CourtyardRun, origin: Point, radius: number, start = 0, sweep 
     const theta = start + i * sweep / n;
     return run.camera.project({ x: origin.x + radius * Math.cos(theta), z: origin.z + radius * Math.sin(theta) }, 0.045);
   });
+}
+
+const gold = '#c89c54', seal = '#a43a2b', rice = '#ebdab4', soot = '#292e2d';
+const tau = Math.PI*2;
+// Taper each pass against the local tangent. Gaps in the dry tracks leave
+// the paper showing, while the centre of the stroke stays on the supplied arc.
+function nib(p: Painting, line: ScreenPoint[], width: number, pigment: string, opacity: number, seed: number) {
+  if (line.length<2 || opacity<=0) return;
+  if (!p.polygon) {
+    p.path(line,tint(pigment,opacity),width*.64);
+    return;
+  }
+  const n=line.length-1;
+  const edges=line.map((q,i)=>{
+    const a=line[Math.max(0,i-1)], b=line[Math.min(n,i+1)], u=i/n;
+    const x=b.y-a.y, y=a.x-b.x, len=Math.hypot(x,y)||1;
+    const load=(.09+Math.sin(Math.PI*u)**.48)*(1.3-.78*u);
+    const w=width*.5*load*(1+.17*Math.sin(17*u+seed)+.12*Math.cos(i*2.61+seed))/len;
+    return (side:number)=>({x:q.x+x*w*side,y:q.y+y*w*side});
+  });
+  const stroke=(from:number,to:number,left:number,right:number,ink:string,alpha:number)=>{
+    const part=edges.slice(Math.floor(from*n),Math.ceil(to*n)+1);
+    p.polygon!([...part.map(f=>f(left)),...part.reverse().map(f=>f(right))],tint(ink,opacity*alpha));
+  };
+  stroke(0,1,-1.35,1.36,soot,.21);
+  stroke(0,1,-.92,.81,soot,.83);
+  stroke(.01,.91,-.48,.46,pigment,.97);
+  stroke(.07,.48,-.11,.16,rice,.86);
+  stroke(.33,.84,.91,1.12,pigment,.77);
+}
+function inkArc(p: Painting, run: CourtyardRun, center: Point, radius: number, pigment: string,
+    start=-Math.PI/2, sweep=tau, width=4.1, alpha=1) {
+  if (radius <= .01 || Math.abs(sweep)<.001) return;
+  const breath=.89+.11*Math.sin(run.battle.ms*.005);
+  const n=Math.abs(sweep)>5 ? 3 : Math.abs(sweep)>2 ? 2 : 1;
+  for (let j=0; j<n; ++j) {
+    const offset=j===0 ? 0 : j===1 ? .91 : 2.14;
+    const part=n===1 ? 1 : j===0 ? .88 : j===1 ? (n===2 ? 1.09 : 1.17) : .86;
+    nib(p,arc(run,center,radius,start+sweep*offset/n,sweep*part/n),
+      width*breath*(j===1 ? .76 : 1),pigment,alpha*breath,j+4);
+  }
 }
 
 function edgeCue(p: Painting, where: ScreenPoint, text: string) {
@@ -107,6 +150,37 @@ function impact(p: Painting, run: CourtyardRun, e: Effect) {
 
 function effect(p: Painting, run: CourtyardRun, e: Effect) {
   const age = run.battle.ms - e.at;
+  if (age < 0) return;
+  const rich=run.ink!=='off' && !run.reducedEffects;
+  if (e.kind==='shock' || e.kind==='echo' || e.kind==='charge') {
+    const start=e.kind==='shock'?112:e.kind==='charge'?64:0;
+    const end=e.kind==='shock'?640:e.kind==='charge'?405:446;
+    if(age>=end) return;
+    const progress=clamp((age-start)/(end-start),0,1);
+    const gain=1-(1-clamp(progress*1.55,0,1))**2;
+    const radius=age<start ? .46+1.76*(1-age/start) : .46+(e.radius-.46)*gain;
+    const fade=clamp((1-progress)*3,0,1);
+    if (rich) {
+      for (let j=0;j<3;j++) {
+        const a=j*tau/3+progress*(e.kind==='charge'?5:1);
+        wetStroke(p,arc(run,e.pos,radius*.91,a,1.83),e.kind==='shock'?11:7,progress,j,.88);
+      }
+    }
+    inkArc(p,run,e.pos,radius,e.kind==='echo' ? '#829b9e' : gold,progress*1.6,tau,rich?7:4.7,fade);
+    return;
+  }
+  if (e.kind==='crescent' || e.kind==='return') {
+    const back=e.kind==='return', u=clamp((age-(e.hold??0))/(back?295:350),0,1);
+    if(u>=1) return;
+    const {start,sweep}=sweepArc(e);
+    const travel=back?1-clamp((u-.12)/.85,0,1):clamp((u-.1)/.62,0,1);
+    const radius=e.radius*(.29+.71*travel), span=sweep*clamp(.07+u*2.5,0,1);
+    // The world strip sweeps from local -X to +X. Its yaw grows opposite
+    // to the ground-plane atan2(z,x) angle used by this canvas.
+    if (rich) scroll(p,run,e.pos,radius,start+sweep,-span,11,u*.79,4,.88);
+    inkArc(p,run,e.pos,radius,rice,start+sweep,-span,6,clamp((1-u)*4,0,1));
+    return;
+  }
   if (age > 370 && e.kind !== 'dust') return;
   const solid = !!e.contacts?.length;
   const t = clamp((age - (e.hold ?? 0)) / (solid ? 230 : 145), 0, 1);
@@ -125,50 +199,43 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
   if (e.kind === 'fracture' || e.kind === 'blade') {
     const along = { x: Math.cos(e.angle), z: Math.sin(e.angle) };
     const side = { x: -along.z, z: along.x };
-    const tip = add(e.pos, along, e.radius);
+    const reach=e.radius*clamp(.08+t*1.76,0,1);
+    const tip = add(e.pos, along, reach);
     const edge = (origin: Point, sign: number) => run.camera.project(add(origin, side, sign*(e.amount ?? 0)),0.05);
     for(const sign of [-1,1]) {
-      const trace=Array.from({length:11},(_,i)=>edge(add(e.pos,along,e.radius*i/10),sign*(1-i*0.037)));
-      wetStroke(p,trace,solid?10:3.1,t,sign*6,solid?1:.46);
+      const trace=Array.from({length:11},(_,i)=>edge(add(e.pos,along,reach*i/10),sign*(1-i*0.037)));
+      if(rich) wetStroke(p,trace,solid?10:3.1,t,sign*6,solid?1:.46);
+      nib(p,trace,3.3,sign>0?gold:rice,1-t,sign);
     }
-    line([edge(e.pos,-1),edge(tip,-1),edge(tip,1),edge(e.pos,1)],solid ? 2 : 1.15);
+    line([edge(tip,-1),edge(tip,1)],solid ? 2 : 1.15,rice);
     return;
   }
-  if (e.kind === 'auto' || e.kind === 'crescent' || e.kind === 'return') {
+  if (e.kind === 'auto') {
     const {start,sweep}=sweepArc(e);
     const cut=t*t*.76;
-    const width=solid?(heavy?14.2:e.kind==='auto'?7.6:13.8):4.2;
-    if(run.ink!=='off' && !run.reducedEffects)scroll(p,run,e.pos,e.radius,start,sweep,width,t,e.beat??4,solid?1.12:.55);
+    const width=solid?(heavy?14.2:7.6):4.2;
+    if(rich)scroll(p,run,e.pos,e.radius,start,sweep,width,t,e.beat??4,solid?1.12:.55);
     // The complete keyline remains on the collision boundary at contact.
     contactEdge(arc(run,e.pos,e.radius,start+sweep*cut,sweep*(1-cut)));
     return;
   }
   if (e.kind === 'execute' && e.from) {
     const from=e.from;
-    wetStroke(p,Array.from({length:12},(_,i)=>run.camera.project({
+    if (rich) wetStroke(p,Array.from({length:12},(_,i)=>run.camera.project({
       x:from.x+(e.pos.x-from.x)*i/11,z:from.z+(e.pos.z-from.z)*i/11},0.52+0.46*Math.sin(i*0.29))),
       11,t,9);
     line([run.camera.project(from,0.55),run.camera.project(e.pos,0.55)],2,'#fafbf7');
     const q = run.camera.project(e.pos,0.9);
-    for (const k of [-1,1]) line([{x:q.x-22*k,y:q.y+16},{x:q.x+24*k,y:q.y-22}],4);
+    for (const k of [-1,1]) {
+      const d=clamp(age/64,.34,1);
+      const trace=Array.from({length:13},(_,j)=>({x:q.x+4*k*(j-6)*d,y:q.y-3.3*(j-6)*d}));
+      nib(p,trace,7,k===1?rice:gold,1-t,4+k);
+    }
     return;
   }
   if (e.kind === 'roll') return; // The rig now draws this below the actor.
   if (e.contacts) {
-    if(e.kind==='charge') {
-      const mark=ringArc(e,0,t);
-      scroll(p,run,e.pos,e.radius,mark.start,mark.sweep,heavy?16:11,t,2,solid?1.16:.61);
-    } else if(solid && e.kind!=='echo') {
-      const q=run.camera.project(e.pos);
-      soak(p,q,Math.min(98,e.radius*17),t,5,.95,.8);
-      const lobes=e.kind==='shock'?5:3;
-      for(let k=0;k<lobes;k++) {
-        const {radius,start,sweep}=ringArc(e,k,t);
-        wetStroke(p,arc(run,e.pos,radius,start,sweep),heavy?15:10,t,k,.95);
-      }
-    }
-    if(e.kind==='charge') contactEdge(arc(run,e.pos,e.radius));
-    else line(arc(run,e.pos,e.radius),solid?heavy?2.1:1.55:.78,'#fffef8');
+    inkArc(p,run,e.pos,e.radius,gold,t,tau,4,1-t);
     return;
   }
   if (e.kind === 'dust') {
@@ -180,7 +247,7 @@ function effect(p: Painting, run: CourtyardRun, e: Effect) {
     }
     return;
   }
-  p.path(arc(run,e.pos,e.radius),e.kind === 'hit' ? deep : bronze,3,true);
+  inkArc(p,run,e.pos,e.radius,e.kind === 'hit' ? seal : gold,age*.003,tau,4,1-age/370);
   if (e.kind === 'dodge' || e.kind === 'hit') {
     const pt = run.camera.project(e.pos, 2.1 + age / 900);
     p.rect({x: pt.x - 26, y: pt.y - 9, w: 52, h: 18}, BARREN, 8);
@@ -199,33 +266,35 @@ function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning,
     edgeCue(p, pt, ENEMIES[enemy.kind].name + label);
   }
   if (p.worldVfx) return;
-  const outlined = (points: ScreenPoint[], closed = false, heavy = 6) => {
-    p.path(points, '#0d181cff', heavy + 1, closed);
-    p.path(points, progress > 0.78 ? '#ffe5a6' : '#fffff4', Math.max(1.5, heavy * 0.46), closed);
-  };
+  const pigment=tell.side==='R'?'#829b9e':progress>.78?gold:seal;
+  const stroke = (points: ScreenPoint[], width=5) => nib(p,points,width,pigment,.97,3);
   if (tell.direction && tell.reach !== undefined) {
     const along = tell.direction;
     const side = { x: -along.z, z: along.x };
     const tip = add(tell.pos, along, tell.reach);
-    const ends = add(tip, along, -0.5);
     const project = (point: Point) => run.camera.project(point, 0.08);
     if (tell.move === 'shot' || tell.move === 'volley') {
-      const gap = 0.62 * (1 - progress);
-      for (let i = 0; i < tell.reach; i += 0.85) {
+      const spacing=tell.side==='R' ? .61 : .94;
+      const gap = spacing * (.17+.39*(1-progress));
+      for (let i = 0; i < tell.reach; i += spacing) {
         const a = add(tell.pos, along, i);
-        const b = add(tell.pos, along, Math.min(tell.reach, i + 0.85 - gap));
+        const b = add(tell.pos, along, Math.min(tell.reach, i + spacing - gap));
         for (const sign of [-1, 1]) {
-          outlined([add(a, side, sign * tell.radius), add(b, side, sign * tell.radius)].map(project), false, 4);
+          const s=add(a, side, sign * tell.radius), end=add(b, side, sign * tell.radius);
+          stroke([s,{x:(s.x+end.x)/2,z:(s.z+end.z)/2},end].map(project), 4);
         }
       }
       return;
     }
-    outlined([add(tell.pos, side, -tell.radius), add(ends, side, -tell.radius), tip,
-      add(ends, side, tell.radius), add(tell.pos, side, tell.radius)].map(project));
+    for(const sign of [-1,1]) {
+      const start=add(tell.pos,side,sign*tell.radius);
+      stroke(Array.from({length:18},(_,j)=>project(add(start,along,tell.reach!*j/17))));
+    }
+    stroke([add(tip,side,-tell.radius),tip,add(tip,side,tell.radius)].map(project));
     for (let distance = 0.65 + progress * 0.65; distance < tell.reach - 0.15; distance += 1) {
       const arrow = add(tell.pos, along, distance);
       const rear = add(arrow, along, -0.28);
-      outlined([add(rear, side, -0.24), arrow, add(rear, side, 0.24)].map(project), false, 3.2);
+      stroke([add(rear, side, -0.24), arrow, add(rear, side, 0.24)].map(project), 3.2);
     }
     return;
   }
@@ -234,25 +303,19 @@ function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning,
     // Start at screen noon. 120 chords keep each clipping step below 1.5 px
     // for the 1.15 m soldier radius and divide evenly into ten pairs of marks.
     const ring = arc(run,tell.pos,tell.radius,-Math.PI/2-run.camera.yaw,Math.PI*2,120);
-    soldierRing(p,ring,cover,progress,later);
+    // Keep the existing silhouette split and stroke-only renderer contract.
+    // Polygon surfaces can lay a tapered stroke within each clipped section.
+    if (!p.polygon) soldierRing(p,ring,cover,progress,later);
+    else soldierRing({rect(){},text(){},path(points,_,width){
+      if (width>3) p.path(points,tint(soot,.52),3.1);
+      else nib(p,points,3.6,later?gold:pigment,.94,2);
+    }},ring,cover,progress,later);
     return;
   }
-  if (isBoss(enemy.kind)) {
-    const teeth = Array.from({ length: 64 }, (_, i) => {
-      const angle = i * Math.PI / 32;
-      const radius = tell.radius - (i % 4 === 1 || i % 4 === 2 ? 0.18 : 0);
-      return run.camera.project(add(tell.pos, { x: Math.cos(angle), z: Math.sin(angle) }, radius));
-    });
-    outlined(teeth, true, 7);
-    for (let i = -4; i <= 4; i++) {
-      const r = tell.radius - 0.4;
-      const x = i * r / 5;
-      const z = Math.sqrt(r * r - x * x);
-      const strip = [{x, z: -z}, {x, z}].map(offset => run.camera.project(add(tell.pos, offset)));
-      p.path(strip, '#22282855', 1.2);
-    }
-  } else outlined(arc(run, tell.pos, tell.radius), true, 4);
-  outlined(arc(run, tell.pos, tell.radius * (1 - 0.7 * progress)), true, isBoss(enemy.kind) ? 4 : 2);
+  const start=-Math.PI/2-run.camera.yaw;
+  p.path(arc(run,tell.pos,tell.radius,start),tint(soot,.53),1.4);
+  inkArc(p,run,tell.pos,tell.radius,seal,start,tau,isBoss(enemy.kind)?7:5);
+  inkArc(p,run,tell.pos,tell.radius,gold,start,tau*progress,4);
 }
 
 function field(p: Painting, run: CourtyardRun, hero: Part[]) {
@@ -261,12 +324,19 @@ function field(p: Painting, run: CourtyardRun, hero: Part[]) {
     for (const arrival of battle.arrivals.filter(a => isBoss(a.kind))) {
       const center = battle.stage.routes[arrival.route][0];
       const radius = isTwin(arrival.kind) ? 2.8 : 5.34;
-      p.path(arc(run, center, radius), '#1e2424b0', 4, true);
-      p.path(arc(run, center, radius * (MINIMUM_MS - battle.ms) / 2500), WHITE, 1.7, true);
+      const t=(MINIMUM_MS-battle.ms)/2500;
+      inkArc(p,run,center,radius,seal,t*.69,tau,6.2);
+      inkArc(p,run,center,radius*t,gold,-t*1.5,tau,3.7);
     }
   }
 
-  for (const e of battle.effects) if (!(p.worldVfx && (e.kind === 'auto' || e.kind === 'crescent')) && ((!run.reducedEffects && run.ink!=='off') || e.kind === 'auto' || e.kind === 'crescent' || e.kind === 'hit' || e.kind === 'dodge')) effect(p, run, e);
+  for (const e of battle.effects) {
+    if (p.worldVfx && (e.kind==='auto' || e.kind==='crescent')) continue;
+    if (p.worldSkills && (e.kind==='shock' || e.kind==='echo' || e.kind==='charge' ||
+        e.kind==='return' || e.kind==='fracture' || e.kind==='blade' || e.kind==='execute')) continue;
+    if ((run.reducedEffects || run.ink==='off') && (e.kind==='dust' || e.kind==='shadow')) continue;
+    effect(p,run,e);
+  }
   for (const e of battle.effects) impact(p,run,e);
   for (const enemy of battle.enemies) {
     if (!p.worldVfx && isTwin(enemy.kind) && enemy.warning) {
@@ -278,13 +348,15 @@ function field(p: Painting, run: CourtyardRun, hero: Part[]) {
     if (battle.marked(enemy)) {
       const size = battle.executable(enemy) ? 11 : 8;
       const gap = Math.min(5,(enemy.markUntil-battle.ms)/280);
-      p.rect({ x: pt.x - size, y: pt.y - size, w: size * 2, h: size * 2 }, INK, size);
+      p.rect({ x: pt.x - size, y: pt.y - size, w: size * 2, h: size * 2 }, battle.executable(enemy)?seal:soot, 3);
       p.text('斩', pt.x, pt.y, size + 1, WHITE, 'center');
       for (let k = 0; k < 4; k++) {
         const a = Math.PI * k / 2 + Math.PI / 4;
-        p.path([size + 1 + gap, size + 5 + gap].map(r => ({
-          x: pt.x + Math.cos(a) * r, y: pt.y + Math.sin(a) * r,
-        })), WHITE, 2);
+        const breath=Math.sin(battle.ms*.008);
+        nib(p,Array.from({length:11},(_,i)=>{
+          const v=a-.44+i*.088, r=size+gap+1+(4+breath)*Math.sin(Math.PI*i/10);
+          return {x:pt.x+Math.cos(v)*r,y:pt.y+Math.sin(v)*r};
+        }),4.2,gold,1,k);
       }
     } else if (enemy.hp !== enemy.maxHp) {
       p.rect({ x: pt.x - 10, y: pt.y - 1, w: 20, h: 3 }, INK, 1);
@@ -296,11 +368,12 @@ function field(p: Painting, run: CourtyardRun, hero: Part[]) {
     const angle = Math.atan2(direction.z,direction.x);
     const r = battle.crescentRadius;
     const sweep = Math.PI*CRESCENT_DEGREES/180;
-    p.path(arc(run,battle.player,r,angle-sweep/2,sweep),'#13252175',1.4);
+    inkArc(p,run,battle.player,r,gold,angle-sweep/2,sweep,4.2);
   }
   if (battle.chargeAt !== null) {
-    p.path(arc(run, battle.player, 2.8), '#202826b5', 3, true);
-    p.path(arc(run, battle.player, 2.8, -Math.PI / 2, Math.PI * 2 * clamp((battle.ms - battle.chargeAt) / 820, 0.1, 1)), WHITE, 2);
+    const t=clamp((battle.ms-battle.chargeAt)/820,0,1), start=-Math.PI/2-run.camera.yaw;
+    inkArc(p,run,battle.player,2.8,soot,start,tau,3.7,.74);
+    inkArc(p,run,battle.player,2.8,t===1?rice:gold,start,tau*t,t===1?6.3:4.9);
   }
 
   const recentImpact = battle.effects.some(e => e.contacts?.length && battle.ms - e.at < 200);
@@ -309,8 +382,7 @@ function field(p: Painting, run: CourtyardRun, hero: Part[]) {
     if (lead) {
       const pt = run.camera.project({ x: lead.x, z: lead.z - 1.3 });
       const center = { x: clamp(pt.x, 91, 269), y: clamp(pt.y, 140, 391) };
-      p.path(arc(run, { x: lead.x, z: lead.z - 1.3 }, 0.61), INK, 4, true);
-      p.path(arc(run, { x: lead.x, z: lead.z - 1.3 }, 0.61), WHITE, 2, true);
+      inkArc(p,run,{x:lead.x,z:lead.z-1.3},.61,gold,battle.ms*.001,tau,5.7);
       p.rect({ x: center.x - 68, y: center.y - 38, w: 136, h: 23 }, PANEL, 11);
       p.text(battle.stage.hint, center.x, center.y - 26, 13, WHITE, 'center');
     }
@@ -322,8 +394,7 @@ function field(p: Painting, run: CourtyardRun, hero: Part[]) {
     if (pt.x < 54 || pt.x > WIDTH - 54 || pt.y < 143 || pt.y > 502) {
       edgeCue(p, pt, label);
     } else {
-      p.path(arc(run, location, 0.62), INK, 4, true);
-      p.path(arc(run, location, 0.62), WHITE, 1.75, true);
+      inkArc(p,run,location,.62,gold,-battle.ms*.0014,tau,5.4);
       p.rect({ x: pt.x - 45, y: pt.y - 34, w: 90, h: 21 }, BARREN, 10);
       p.text(label, pt.x, pt.y - 23.5, 11, WHITE, 'center');
     }

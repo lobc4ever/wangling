@@ -80,17 +80,38 @@ CCProgram ink-fragment %{
     vec4 outInk=v_rgba;
     if(kind>0.5 && kind<1.5) {
       float mode=v_code.z, t=v_code.y;
-      float edge=abs(v_uv.y);
-      float dash=mode>0.5 && mode<1.5 ? step(0.5,fract(10.*v_uv.x)) : 0.;
-      float line=1.-smoothstep(.34-.13*dash,.52-.14*dash,edge);
-      vec3 light=v_rgba.rgb;
-      if (mode<1.5 && v_uv.x<t) light=mix(vec3(1.,.745,.296),vec3(1.,.54,.127),step(.78,t));
-      if (mode>1.5 && mode<2.5) {
-        // Continuous dark outline keeps the entire attack visible between ticks.
-        line*=1.-smoothstep(.29+.67*t,.37+.63*t,fract(v_uv.x));
+      // Bristles only erode the shoulders. Keep a continuous pigment spine on
+      // v=0, including the spaces between arrow dabs and the later impact.
+      float ring=1.-step(1.5,mode), u=v_uv.x, v=v_uv.y;
+      float s=mix(u,10.*u,ring);
+      float pulp=valueNoise(vec2(s*4.2, v*7.3));
+      float rake=valueNoise(vec2(s*1.8+.62, v*23.+pulp));
+      float edge=abs(v);
+      float pressure=.38+.27*pulp+.13*rake;
+      float core=1.-smoothstep(pressure-.26,pressure,edge);
+      float written=mix(1.,1.-smoothstep(t-.017,t+.017,u),ring);
+      float urgent=smoothstep(.77,.97,t);
+      float dash=1.-smoothstep(.30+.38*t,.56+.38*t,fract(s));
+      float broken=step(.5,mode)*(1.-step(1.5,mode))+step(2.5,mode)*(1.-step(4.5,mode));
+      float gap=broken*(1.-dash);
+      vec3 ink=vec3(.115,.147,.15);
+      vec3 rice=vec3(.91,.847,.68);
+      vec3 gold=vec3(.785,.612,.33);
+      vec3 pigment=mix(gold,v_rgba.rgb,written);
+      if (mode>.5 && mode<1.5) pigment=mix(vec3(.42,.32,.23),gold,written);
+      if(mode>3.5 && mode<4.5) {
+        pigment=mix(vec3(.24,.335,.36),v_rgba.rgb,.66*dash+.22);
+        rice=vec3(.83,.86,.81);
+      } else if(mode<3.5) {
+        pigment=mix(pigment,vec3(.788,.29,.188),urgent*.76);
       }
-      light=mix(light,vec3(.94,.345,.12),.83*dash);
-      outInk=vec4(mix(vec3(.039,.082,.10),light,line),1.-smoothstep(.82,1.,edge));
+      float fleck=smoothstep(.59,.91,rake+.12*pulp)*smoothstep(.09,.49,edge);
+      vec3 body=mix(pigment,ink,.26*(1.-pulp)+.36*gap);
+      float accent=(1.-smoothstep(.02,.24,abs(v-.22)))*(.26+.53*rake+.24*urgent);
+      body=mix(body,rice,clamp(accent+urgent*.28+fleck*.47,0.,1.));
+      outInk.rgb=mix(ink,body,core);
+      float feather=1.-smoothstep(.29,.93+.13*pulp,edge);
+      outInk.a=(.98-.39*gap)*feather*(1.-.86*fleck);
     } else if(kind>1.5 && kind<2.5) {
       // Fibre noise is attached to arc length, so it cannot swim on camera turns.
       float u=v_uv.x, w=v_uv.y, seed=v_code.y;

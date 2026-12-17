@@ -94,6 +94,14 @@ export class View extends Frame {
     get pixel() {
         return this.halfHeight / 320;
     }
+    /** tan(vertical FOV / 2), or zero for the orthographic camera. */
+    perspective = 0;
+    groundPixel(x: number, z: number) {
+        if (!this.perspective) return this.pixel;
+        const o = this.origin, d = this.forward;
+        const depth = (o.x-x)*d.x + o.y*d.y + (o.z-z)*d.z;
+        return Math.max(.01, depth) * this.perspective / 320;
+    }
     angle(yaw: number, elevation: number) {
         const s = Math.sin(yaw),
             c = Math.cos(yaw),

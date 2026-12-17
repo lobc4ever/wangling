@@ -2,5 +2,20 @@ node_modules/
 dist/
 preview/public/models/
 creator-playtest*/
+candidate*/
+*.local.zip
 playwright-report/
 test-results/
+evidence/
+# Private character samples and generated projects belong to the local build.
+creator/VFX/RigData.ts
+*.glb
+*.astc
+*.pem
+*.key
+*.p12
+/creator/assets/
+/creator/library/
+/creator/build/
+/creator/temp/
+/creator/profiles/

@@ -1,0 +1,211 @@
+CCEffect %{
+  techniques:
+  - name: mountains
+    passes:
+    - vert: landscape-vs:vert
+      frag: landscape-fs:frag
+      rasterizerState: { cullMode: none }
+      depthStencilState: { depthTest: true, depthWrite: true, depthFunc: less_equal }
+      properties:
+        scrollMap: { value: white }
+        bounds: { value: [-9, -22, 9, 11] }
+        frame: { value: [0, 0, 0, 1] }
+        bank: { value: [4, 0.3, 0, 0] }
+        pitch: { value: [0.7, 0.7, 1, 0] }
+  - name: rain
+    passes:
+    - vert: rain-vs:vert
+      frag: rain-fs:frag
+      rasterizerState: { cullMode: none }
+      depthStencilState: { depthTest: true, depthWrite: false, depthFunc: less_equal }
+      blendState:
+        targets:
+        - { blend: true, blendSrc: src_alpha, blendDst: one_minus_src_alpha, blendSrcAlpha: one, blendDstAlpha: one_minus_src_alpha }
+}%
+
+CCProgram mountain-uniforms %{
+  uniform Landscape {
+    vec4 bounds;
+    vec4 frame;
+    vec4 bank;
+    vec4 pitch;
+  };
+}%
+
+CCProgram landscape-vs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+  #include <mountain-uniforms>
+  in vec3 a_position;
+  in vec3 a_normal;
+  out mediump vec3 v_ink;
+  out highp vec2 v_pos;
+  out highp vec3 v_clip;
+  vec4 vert () {
+    vec3 p = a_position;
+    v_ink = a_normal;
+    vec2 back = frame.zw;
+    vec2 right = vec2(back.y, -back.x);
+    v_pos = p.xz + p.y * vec2(0.25,0.79);
+    // 1 = the modelled far bank, 2 = a curved silk scroll behind it.
+    if (a_normal.x > 0.5 && a_normal.x < 2.5) {
+      float side = p.x + bank.z;
+      if (a_normal.x > 1.5) {
+        v_pos = vec2(p.x / 36.8 + 0.5, 1.0 - p.y);
+        float rise = p.y * 19.62;
+        p.z = 0.38 * p.x * p.x / 324.0 - rise * pitch.x - 0.45;
+        p.y = rise * pitch.y;
+        side = p.x + bank.z * 0.34;
+      }
+      p.xz = frame.xy + right * (side * bank.y) + back * (p.z * bank.y - bank.x);
+      p.y *= bank.y;
+    } else if (a_normal.x > 2.5 && a_normal.x < 3.5) {
+      // Lower tall, camera-side branches to protect the centre of play.
+      float front = dot(p.xz - frame.xy, back);
+      p.y *= 1.0 - 0.87 * smoothstep(1.0, 5.5, front);
+      // Approach the distant bank smoothly; tips must not emerge above
+      // the painted ridge if the camera is looking along the boundary.
+      float room = max(0.0, (bank.x + front) * pitch.x / pitch.y);
+      p.y *= room / (max(p.y,0.0) + room + 0.001);
+    }
+    vec4 clip = cc_matViewProj * vec4(p,1.0);
+    v_clip = clip.xyw;
+    return clip;
+  }
+}%
+
+CCProgram landscape-fs %{
+  precision highp float;
+  #include <mountain-uniforms>
+  uniform sampler2D scrollMap;
+  in mediump vec3 v_ink;
+  in highp vec2 v_pos;
+  in highp vec3 v_clip;
+  float fibre(vec2 p) {
+    vec3 q = fract(p.xyx * vec3(0.1031,0.1030,0.0973));
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z) - 0.5;
+  }
+  float shadow(vec2 p, vec2 centre, vec2 radius) {
+    vec2 q = (p-centre)/radius;
+    return max(0.0,1.0-dot(q,q));
+  }
+  float contact(vec2 p) {
+    vec2 s = vec2(abs(p.x),p.y);
+    if (pitch.z == 1.0) {
+      float a = shadow(p,vec2(-15.0,3.4),vec2(5.7,5.7));
+      float b = shadow(vec2(p.x-0.40*p.y,p.y),vec2(10.3,4.0),vec2(4.9,8.2));
+      return max(max(a,b),shadow(p,vec2(15.,4.),vec2(4.6,3.8)));
+    }
+    if (pitch.z == 2.0) return max(shadow(s,vec2(11.6,3.2),vec2(7.,5.5)),
+                                  0.64*shadow(p,vec2(0.,1.4),vec2(6.9,3.7)));
+    if (pitch.z == 3.0) return max(shadow(s,vec2(8.0,2.0),vec2(5.,4.1)),
+                                  shadow(s,vec2(14.0,4.0),vec2(5.6,4.1)));
+    if (pitch.z == 4.0) return shadow(s,vec2(15.,3.1),vec2(6.9,5.8));
+    return max(shadow(p,vec2(0.,3.5),vec2(13.2,4.4)),shadow(s,vec2(13.,1.8),vec2(7.4,4.8)));
+  }
+  vec4 frag () {
+    vec2 screen = v_clip.xy / v_clip.z;
+    float t = (1.0 - screen.y) * 0.5;
+    float paper = pitch.z > 4.5 ? 0.51 : 0.88;
+    float grain = fibre(gl_FragCoord.xy);
+    float tone;
+    if (v_ink.x < 0.5) {
+      vec2 q = (v_pos - bounds.xy) / (bounds.zw - bounds.xy);
+      // Keep the original north/south wash beyond the playable rectangle.
+      vec2 uv = (q - 0.5) * vec2(1.58,1.39) + vec2(0.5,0.47);
+      if (pitch.z == 2.0 || pitch.z == 5.0) uv.x = (q.x - 0.5) * 1.96 + 0.5;
+      if (pitch.z == 4.0 && pitch.w > 0.0) {
+        uv.x += 0.0015 * sin(18.0*v_pos.y + bank.w * 2.1 + 1.5*sin(v_pos.x));
+      }
+      vec2 inset = vec2(pitch.z == 2.0 || pitch.z == 5.0 ? 0.205 : 0.105, pitch.z == 1.0 ? 0.064 : 0.14);
+      vec2 band = 1.0 - 2.0*inset;
+      uv = inset + band*(1.0 - abs(fract((uv-inset)/(2.0*band))*2.0 - 1.0));
+      tone = texture(scrollMap,vec2(uv.x,0.003 + uv.y*0.712)).r;
+      float edge = max(abs(q.x-0.5), abs(q.y-0.5));
+      float fringe = smoothstep(0.47,0.54,edge+0.006*grain);
+      tone = (tone + max(0.0,0.49-tone)*0.60) * (1.0-0.24*fringe);
+      // A second wash uses the original painted margins for pine, bamboo
+      // and their reflections. Restrict this counter-pan to the outer edges.
+      float rim = smoothstep(0.36,1.06,abs(screen.x));
+      float drift = 0.06*frame.z + (frame.x*frame.z+frame.y*frame.w)*0.006;
+      float along = (t-0.32)*1.36 + drift;
+      along = 0.06 + 0.86*(1.0-abs(fract(along*0.5)*2.0-1.0));
+      vec2 borderUV = vec2(screen.x*0.446 + 0.5,along*0.712);
+      float stroke = texture(scrollMap,borderUV).r;
+      float base = pitch.z > 4.5 ? 0.59 : 0.80;
+      tone *= 1.0 - rim * max(0.0,base - stroke) * 0.82;
+      tone *= 1.0-0.27*smoothstep(0.76,1.09,t)-0.065*rim;
+      float fade = smoothstep(0.317,0.414,t+0.009*grain);
+      tone = mix(paper,tone,fade);
+      vec2 rel = v_pos - frame.xy;
+      vec2 bp = vec2(dot(rel,vec2(frame.w,-frame.z)),dot(rel,frame.zw)+bank.x)/bank.y;
+      bp.x -= bank.z;
+      float ao = contact(bp + vec2(0.45,0.62)*grain);
+      tone *= 1.0 - ao * 0.43 * smoothstep(0.324,0.357,t+grain*0.009);
+      tone = max(0.17,tone) + 0.042*grain;
+    } else if (v_ink.x > 1.5 && v_ink.x < 2.5) {
+      vec2 uv = clamp(v_pos,0.001,0.999);
+      tone = texture(scrollMap,vec2(uv.x,0.722+0.275*uv.y)).r;
+      tone = mix(tone,paper,smoothstep(0.90,1.0,uv.y));
+      tone += 0.022*grain;
+    } else {
+      if (v_ink.x > 2.5 && t < 0.339 + 0.022 * grain) discard;
+      tone = v_ink.y;
+      if (v_ink.x < 3.5) {
+        float mist = v_ink.x < 1.5 ? 0.08 : 0.76*(1.0-smoothstep(0.31,0.39,t));
+        tone = mix(tone,paper,mist);
+        float patina = texture(scrollMap,vec2(0.51,0.34) + 0.27*(fract(v_pos*0.126)-0.5)).r;
+        tone = tone * 1.18 + (patina - 0.64)*0.32 + 0.076*grain;
+      } else {
+        tone += grain * 0.07;
+      }
+    }
+    return vec4(vec3(tone),1.0);
+  }
+}%
+
+CCProgram rain-vs %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+  in vec3 a_position;
+  in vec3 a_normal;
+  in vec2 a_texCoord;
+  out mediump vec2 v_uv;
+  out mediump vec3 v_style;
+  vec4 vert () {
+    v_uv = a_texCoord;
+    v_style = a_normal;
+    vec4 p = cc_matViewProj * vec4(a_position,1.0);
+    p.z -= 0.00004 * p.w;
+    return p;
+  }
+}%
+
+CCProgram rain-fs %{
+  precision mediump float;
+  in mediump vec2 v_uv;
+  in mediump vec3 v_style;
+  vec4 frag () {
+    vec2 q = v_uv;
+    float d = dot(q,q);
+    float a = v_style.y;
+    if (v_style.x < 0.5) {
+      a *= pow(max(0.0,1.0-d),2.0);
+    } else if (v_style.x < 1.5) {
+      float r = sqrt(d) + 0.022*sin(q.y*6.0);
+      float gap = 0.56+0.43*sin(6.2*q.x+q.y*3.8+v_style.z);
+      a *= (1.0-smoothstep(0.008,0.043,min(abs(r-0.63),abs(r-0.90))))*gap;
+    } else if (v_style.x < 2.5) {
+      a *= 0.5+0.5*q.y;
+    } else {
+      // Broken vertical wash reflected towards the viewer.
+      float rip = sin(q.y*41.0 + v_style.z + sin(q.y*20.0+v_style.z*0.4)*3.0);
+      rip = 0.6*rip + 0.4*(fract(sin(dot(floor(q*vec2(19.,53.)),vec2(1.3,4.2)))*84.4)*2.-1.);
+      float width = 0.24 + 0.36*(1.0 - q.y) + 0.09*rip;
+      a *= (0.66+0.44*rip)*(1.0-smoothstep(0.02,width,abs(q.x+0.29*rip)))*(1.0-q.y*0.67);
+    }
+    float light = v_style.x > 0.5 && v_style.x < 2.5 ? 0.98 : 0.064;
+    return vec4(vec3(light),a);
+  }
+}%

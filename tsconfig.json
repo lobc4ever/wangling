@@ -5,7 +5,7 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"], "skipLibCheck": true
   },
   "include": [
-    "game/**/*.ts", "preview/src/**/*.ts", "creator/**/*.ts",
+    "game/**/*.ts", "preview/src/**/*.ts", "creator/**/*.ts", "wechat/**/*.ts",
     "node_modules/@cocos/creator-types/engine.d.ts"
   ]
 }

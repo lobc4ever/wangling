@@ -1,116 +1,91 @@
 import {
   _decorator, Camera, Canvas, Color, Component, EventKeyboard, EventTouch, Game, game,
-  Graphics, input, Input, instantiate, KeyCode, Label, Layers, Node, Rect, screen, sys, UITransform, Vec3, view,
+  director, EffectAsset, input, Input, KeyCode, Layers, Node, Rect, screen, sys, UITransform, Vec3, view,
+  Texture2D, Sprite, SpriteFrame,
 } from 'cc';
-import { CourtyardRun } from '../game/controls.ts';
-import { ELEVATION, HEIGHT, METRE, portrait, WIDTH } from '../game/field.ts';
-import type { Point } from '../game/field.ts';
-import { paintBattle } from '../game/overlay.ts';
-import type { Painting } from '../game/overlay.ts';
-import { enemyPose, heroPose } from '../game/pose.ts';
-import type { Pose } from '../game/pose.ts';
-
+import { Book } from '../game/book.ts';
+import { markHeight } from '../game/battle.ts';
+import { ENEMIES } from '../game/waves.ts';
+import type { EnemyKind } from '../game/waves.ts';
+import { Journey } from '../game/journey.ts';
+import { environment, localHost, wechatHost } from '../game/platform.ts';
+import { BOARD } from '../game/standings.ts';
+import { BATTLE_LENS, HEIGHT, HERO_HALF_HEIGHT, portrait, safePortrait, WIDTH } from '../game/field.ts';
+import { ACTOR_SIZE, ActorStage } from './ActorStage';
+import { CanvasPainting } from './CanvasPainting';
+import { PerfTelemetry } from './qa/PerfTelemetry';
+import { cocosTelemetryHost } from './qa/CocosTelemetryHost';
+import { InkStageRenderer } from './InkStageRenderer';
 const { ccclass } = _decorator;
-const COLOR_CACHE = new Map<string, Color>();
-const toDegrees = 180 / Math.PI;
-function color(hex: string) {
-  let converted = COLOR_CACHE.get(hex);
-  if (!converted) {
-    converted = new Color();
-    Color.fromHEX(converted, hex);
-    COLOR_CACHE.set(hex, converted);
-  }
-  return converted;
-}
+// World metres to the top of the mesh, then a fixed UI gap in portrait
+// points. Reuse the two records per kind across enemies and frames.
+const headMarkers = new Map((Object.keys(ENEMIES) as EnemyKind[]).map(kind => {
+  const nominal = markHeight(kind), top = ACTOR_SIZE[kind].target;
+  return [kind, { health: { nominal, top, gap: 5 }, execute: { nominal, top, gap: 14 } }] as const;
+}));
 
-class GraphicsPainting implements Painting {
-  private labels: Label[] = [];
-  private index = 0;
-  private graphics: Graphics;
-
-  constructor(private readonly root: Node) {
-    const drawing = new Node('墨线');
-    drawing.layer = Layers.Enum.UI_2D;
-    root.addChild(drawing);
-    this.graphics = drawing.addComponent(Graphics);
-  }
-
-  begin() {
-    this.index = 0;
-    this.graphics.clear();
-  }
-
-  end() {
-    for (let i = this.index; i < this.labels.length; i++) this.labels[i].node.active = false;
-  }
-
-  rect(box: Parameters<Painting['rect']>[0], fill: string, radius = 0) {
-    this.graphics.fillColor = color(fill);
-    const x = box.x - WIDTH / 2;
-    const y = HEIGHT / 2 - box.y - box.h;
-    if (radius) this.graphics.roundRect(x, y, box.w, box.h, radius);
-    else this.graphics.rect(x, y, box.w, box.h);
-    this.graphics.fill();
-  }
-
-  path(points: Parameters<Painting['path']>[0], stroke: string, width: number, close = false) {
-    if (points.length === 0) return;
-    this.graphics.strokeColor = color(stroke);
-    this.graphics.lineWidth = width;
-    this.graphics.moveTo(points[0].x - WIDTH / 2, HEIGHT / 2 - points[0].y);
-    for (let i = 1; i < points.length; i++) {
-      this.graphics.lineTo(points[i].x - WIDTH / 2, HEIGHT / 2 - points[i].y);
-    }
-    if (close) this.graphics.close();
-    this.graphics.stroke();
-  }
-
-  text(value: string, x: number, y: number, size: number, ink: string, align = 'left') {
-    let label = this.labels[this.index++];
-    if (!label) {
-      const field = new Node('文字');
-      field.layer = Layers.Enum.UI_2D;
-      this.root.addChild(field);
-      label = field.addComponent(Label);
-      label.useSystemFont = true;
-      label.fontFamily = 'sans-serif';
-      label.cacheMode = Label.CacheMode.CHAR;
-      this.labels.push(label);
-    }
-    label.string = value;
-    label.color = color(ink);
-    label.fontSize = size;
-    label.lineHeight = size + 2;
-    label.node.getComponent(UITransform)!.setAnchorPoint(align === 'center' ? 0.5 : align === 'right' ? 1 : 0, 0.5);
-    label.node.setPosition(x - WIDTH / 2, HEIGHT / 2 - y);
-    label.node.active = true;
-  }
-}
-
-function pose(node: Node, pos: Point, facing: Point, motion: Pose) {
-  node.setPosition(pos.x, 0, pos.z);
-  node.setRotationFromEuler(motion.tilt * toDegrees, Math.atan2(facing.x, facing.z) * toDegrees, 0);
-  node.getChildByName('RightLeg')?.setRotationFromEuler(-motion.leg * toDegrees, 0, 0);
-  node.getChildByName('LeftLeg')?.setRotationFromEuler(motion.leg * toDegrees, 0, 0);
-  node.getChildByName('RightArm')?.setRotationFromEuler(motion.arm * toDegrees, motion.yaw * toDegrees, 0);
-  node.getChildByName('Sabre')?.setRotationFromEuler(motion.arm * toDegrees * 0.48, motion.yaw * toDegrees, 0);
+function configureLens(camera: Camera) {
+  camera.projection = Camera.ProjectionType.PERSPECTIVE;
+  camera.fovAxis = Camera.FOVAxis.VERTICAL;
+  camera.fov = BATTLE_LENS.fov;
+  camera.near = BATTLE_LENS.near;
+  camera.far = BATTLE_LENS.far;
+  camera.orthoHeight = HERO_HALF_HEIGHT; // InkVfx stroke calibration only
 }
 
 @ccclass('CourtyardEntry')
 export class CourtyardEntry extends Component {
-  readonly run = new CourtyardRun(result => this.node.emit('courtyard-result', result));
-  private hero!: Node;
-  private template!: Node;
+  private api = environment();
+  private host = this.api ? wechatHost(this.api) : localHost(() => sys.localStorage);
+  readonly journey = new Journey(this.host, {
+    onResult: result => this.node.emit('courtyard-result', result),
+    onDraft: offer => this.node.emit('volume-draft', offer),
+    onFinish: result => this.node.emit('volume-result', result),
+  });
+  private book = new Book(this.journey);
+  get run() { return this.journey.run; }
+  private board?: Sprite;
+  private texture?: Texture2D;
+  private boardFrame?: SpriteFrame;
+  private refresh = 0;
+  private network = (event: { isConnected: boolean }) => { if (event.isConnected) this.journey.online(); };
+  @_decorator.property(EffectAsset) ink: EffectAsset | null = null;
+  private stage!: ActorStage;
+  private loading=false;
+  private failed=false;
+  private lowDevice=false;
+  private memoryPressure=false;
+  private diagnostics=false;
+  private hiddenHall=true;
+  private lastBattle?: typeof this.run.battle;
+  private wasDown=false;
+  private rolling=false;
+  private panelAt=0;
+  private stats!: ReturnType<typeof cocosTelemetryHost>;
+  readonly launchAt=performance.now();
+  telemetry!: PerfTelemetry;
+  private memoryWarning=()=>{
+    this.memoryPressure=true;
+    if(!this.loading) this.stage.trim();
+    this.api?.triggerGC?.();
+  };
+  private benchmark=({benchmarkLevel}:{benchmarkLevel:number})=>{
+    if (!this.api) return;
+    const ios=this.api.getDeviceInfo?.().platform==='ios';
+    this.lowDevice=benchmarkLevel>0 && benchmarkLevel<=(ios?29:22);
+    const fps=this.lowDevice ? 30 : 60;
+    game.frameRate=fps;
+    this.api.setPreferredFramesPerSecond?.(fps);
+    director.root!.pipeline.shadingScale=Math.min(1,(this.lowDevice?1.5:2)/screen.devicePixelRatio);
+  };
+  private scenery!: InkStageRenderer;
   private actors!: Node;
   private hudNode!: Node;
   private displayNode!: Node;
   private barsNode!: Node;
   private battleCamera!: Camera;
   private displayCamera!: Camera;
-  private paint!: GraphicsPainting;
-  private units = new Map<number, Node>();
-  private pool: Node[] = [];
-  private previous: CourtyardRun['battle'] | null = null;
+  private paint!: CanvasPainting;
   private previousWidth = 0;
   private previousHeight = 0;
   private viewport = portrait(WIDTH, HEIGHT);
@@ -118,20 +93,15 @@ export class CourtyardEntry extends Component {
 
   onLoad() {
     const scene = this.node.scene!;
-    const hero = scene.getChildByName('Wayfarer');
-    const template = scene.getChildByName('Skull');
     const camera = this.getComponent(Camera);
-    if (!hero || !template || !camera) throw new Error('CourtyardEntry requires the original Courtyard camera, Wayfarer and Skull.');
-    this.hero = hero;
-    this.template = template;
+    if (!camera || !this.ink) throw Error('缺少主镜头或水墨材质');
     this.battleCamera = camera;
-    camera.projection = Camera.ProjectionType.ORTHO;
-    camera.orthoHeight = HEIGHT / (2 * METRE);
+    configureLens(camera);
     camera.visibility &= ~Layers.Enum.UI_2D;
-    for (const child of scene.children) {
-      if (/^Skull(?:_\d+)?$/.test(child.name)) child.active = false;
-    }
-    this.actors = new Node('骨卒队列');
+    camera.priority = 0;
+    // The scroll draws first, preserving colour but clearing depth for actors and tells.
+    this.scenery = new InkStageRenderer(camera);
+    this.actors = new Node('战斗角色');
     scene.addChild(this.actors);
 
     this.barsNode = new Node('竖屏留边');
@@ -140,7 +110,7 @@ export class CourtyardEntry extends Component {
     bars.visibility = 0;
     bars.priority = -10;
     bars.clearFlags = Camera.ClearFlag.SOLID_COLOR;
-    bars.clearColor = color('#19201f');
+    bars.clearColor = new Color(25,32,31,255);
 
     this.displayNode = new Node('战况镜头');
     scene.addChild(this.displayNode);
@@ -161,7 +131,14 @@ export class CourtyardEntry extends Component {
     canvas.cameraComponent = this.displayCamera;
     scene.addChild(this.hudNode);
     this.hudNode.setPosition(0, 0, 0);
-    this.paint = new GraphicsPainting(this.hudNode);
+    this.paint = new CanvasPainting(this.hudNode, this.api ? 1 : 2);
+    this.stats=cocosTelemetryHost(this.hudNode);
+    this.telemetry=new PerfTelemetry(this.stats);
+    this.stage=new ActorStage(this.actors,camera,this.ink,this.telemetry);
+    try {
+      this.benchmark({benchmarkLevel:this.api?.getDeviceInfo?.().benchmarkLevel ?? 0});
+      this.api?.getDeviceBenchmarkInfo?.({success:this.benchmark});
+    } catch { /* Unknown device tier, retain WebGL capability fallback. */ }
     this.resize();
   }
 
@@ -172,6 +149,10 @@ export class CourtyardEntry extends Component {
     input.on(Input.EventType.TOUCH_CANCEL, this.touchCancel, this);
     input.on(Input.EventType.KEY_DOWN, this.keyDown, this);
     game.on(Game.EVENT_HIDE, this.hide, this);
+    game.on(Game.EVENT_SHOW, this.show, this);
+    this.api?.onMemoryWarning?.(this.memoryWarning);
+    this.api?.onNetworkStatusChange?.(this.network);
+    this.show();
   }
 
   onDisable() {
@@ -181,22 +162,136 @@ export class CourtyardEntry extends Component {
     input.off(Input.EventType.TOUCH_CANCEL, this.touchCancel, this);
     input.off(Input.EventType.KEY_DOWN, this.keyDown, this);
     game.off(Game.EVENT_HIDE, this.hide, this);
+    game.off(Game.EVENT_SHOW, this.show, this);
+    this.api?.offMemoryWarning?.(this.memoryWarning);
+    this.api?.offNetworkStatusChange?.(this.network);
     this.hide();
   }
 
   onDestroy() {
+    this.telemetry?.disable();
+    this.stage?.dispose();
+    this.scenery?.dispose();
+    this.paint?.destroy();
+    this.journey.dispose();
+    this.boardFrame?.destroy();
+    this.texture?.destroy();
     for (const node of [this.hudNode, this.actors, this.displayNode, this.barsNode]) {
       if (node?.isValid) node.destroy();
     }
   }
 
+  private loadingPage() {
+    const p=this.paint;
+    p.begin();
+    p.rect({x:0,y:0,w:WIDTH,h:HEIGHT},'#162d2d');
+    p.text('雁 津 关',180,267,28,'#f4f0df','center');
+    p.rect({x:151,y:302,w:58,h:2},'#c59968');
+    p.text(this.failed?'载入中断 · 点按重试':'展卷中　·　'+this.run.battle.stage.name,180,339,15,'#e0d5b0','center');
+    p.end();
+  }
+  private async prepare(hall:boolean) {
+    this.loading=true;
+    this.loadingPage();
+    try {
+      this.cameraPose();
+      const battle = this.run.battle;
+      await this.scenery.prepare(battle.stage);
+      if (!this.isValid || this.run.battle !== battle) return;
+      await this.stage.prepare(battle,hall);
+      if (!this.isValid || this.run.battle !== battle) return;
+      this.api?.triggerGC?.();
+      this.telemetry.markFirstScreen();
+    } catch(error) {
+      if(this.isValid) {
+        console.error('关卡载入失败',error);
+        this.failed=true;
+        this.loadingPage();
+      }
+    } finally { this.loading=false; }
+  }
   update(dt: number) {
     this.resize();
-    this.run.update(dt * 1000);
+    if(this.loading || this.failed) return;
+    this.run.camera.useBattleLens();
+    if(this.journey.settings.diagnostics!==this.diagnostics) {
+      this.diagnostics=!this.diagnostics;
+      if(this.diagnostics) this.telemetry.enable(this.launchAt);
+      else this.telemetry.disable();
+      this.panelAt=0;
+    }
+    const b=this.run.battle;
+    if(this.journey.screen==='hall') this.hiddenHall=true;
+    else if(this.journey.screen==='play') this.hiddenHall=false;
+    if (!this.stage.matches(b,this.hiddenHall) || this.scenery.model !== b.stage.model) {
+      void this.prepare(this.hiddenHall);
+      return;
+    }
+    if (this.lastBattle!==b || (this.wasDown && !this.run.down)) {
+      this.lastBattle=b;
+      this.stage.reset();
+    }
+    this.wasDown=this.run.down;
+    this.journey.update(dt*1000);
+    if(b!==this.run.battle) return;
+    const flash=b.rollStart!==undefined;
+    if(flash!==this.rolling) {
+      if(flash) this.telemetry.markFlashStart();
+      else this.telemetry.markFlashEnd();
+      this.rolling=flash;
+    }
+    const quality = this.run.ink === 'mid' ? 'medium' : this.run.ink;
+    const reduced = this.run.reducedEffects || this.lowDevice || this.memoryPressure;
+    this.stage.vfx.setQuality(quality, reduced);
+    this.scenery.setQuality(quality, reduced);
     this.render();
+    this.drawBoard(dt);
+    if(this.diagnostics && performance.now()>=this.panelAt) {
+      const c=this.stats.counters!();
+      this.stats.panel?.(this.stats.webgl!()+' · '+this.stage.vfx.quality+' · '+Math.round(1/Math.max(dt,.001))+
+        ' FPS · Draw '+c.drawCalls+' · '+b.enemies.length+' 敌');
+      this.panelAt=performance.now()+500;
+    }
   }
+  lateUpdate() {
+    if(!this.loading && !this.failed && this.lastBattle===this.run.battle) this.stage.late();
+  }
+  private hide() { this.telemetry?.markHidden(); this.book.background(); }
+  private show() { this.previousWidth = 0; this.journey.foreground(); }
 
-  private hide() { this.run.background(); }
+  private drawBoard(dt: number) {
+    const canvas = 'canvas' in this.host ? this.host.canvas as HTMLCanvasElement : undefined;
+    if (!canvas || !this.journey.shared) {
+      if (this.board) this.board.node.active = false;
+      this.refresh = 0;
+      return;
+    }
+    this.refresh -= dt;
+    if (this.refresh > 0) return;
+    this.refresh = 0.1;
+    try {
+      if (!this.board) {
+        const node = new Node('总榜');
+        node.layer = Layers.Enum.UI_2D;
+        this.hudNode.addChild(node);
+        const { x, y, w, h } = BOARD;
+        node.setPosition(x + w / 2 - WIDTH / 2, HEIGHT / 2 - y - h / 2);
+        this.texture = new Texture2D();
+        this.texture.reset({ width: canvas.width, height: canvas.height });
+        this.boardFrame = new SpriteFrame();
+        this.boardFrame.texture = this.texture;
+        this.board = node.addComponent(Sprite);
+        this.board.sizeMode = Sprite.SizeMode.CUSTOM;
+        this.board.spriteFrame = this.boardFrame;
+        node.getComponent(UITransform)!.setContentSize(w, h);
+      }
+      this.board.node.active = true;
+      this.texture!.uploadData(canvas);
+    } catch {
+      this.journey.shared = false;
+      this.journey.access = 'offline';
+    }
+  }
 
   private resize() {
     const { width, height } = screen.windowSize;
@@ -215,6 +310,10 @@ export class CourtyardEntry extends Component {
       this.viewport.left += leftInset;
       this.viewport.top += height - bottomInset - safeHeight;
     }
+    try {
+      const info = this.api?.getWindowInfo?.();
+      if (info) this.viewport = safePortrait(width, height, info, this.api?.getMenuButtonBoundingClientRect?.().bottom);
+    } catch { /* Older runtimes use Creator's safe area. */ }
     const { left, top, scale } = this.viewport;
     const rect = new Rect(left / width, (height - top - HEIGHT * scale) / height, WIDTH * scale / width, HEIGHT * scale / height);
     this.battleCamera.rect = rect;
@@ -227,56 +326,63 @@ export class CourtyardEntry extends Component {
     return { x: (location.x - left) / scale, y: (this.previousHeight - location.y - top) / scale };
   }
 
-  private touchStart(event: EventTouch) { this.run.press(event.getID() ?? 0, this.coordinates(event)); }
-  private touchMove(event: EventTouch) { this.run.drag(event.getID() ?? 0, this.coordinates(event)); }
-  private touchEnd(event: EventTouch) { this.run.release(event.getID() ?? 0, this.coordinates(event)); }
-  private touchCancel(event: EventTouch) { this.run.cancel(event.getID() ?? 0); }
+  private touchStart(event: EventTouch) {
+    if(this.loading) return;
+    if(this.failed) { this.failed=false; return; }
+    this.resize();
+    this.run.camera.useBattleLens();
+    this.book.press(event.getID() ?? 0, this.coordinates(event));
+  }
+  private touchMove(event: EventTouch) { this.book.drag(event.getID() ?? 0, this.coordinates(event)); }
+  private touchEnd(event: EventTouch) { this.book.release(event.getID() ?? 0, this.coordinates(event)); }
+  private touchCancel(event: EventTouch) { this.book.cancel(event.getID() ?? 0); }
 
   private keyDown(event: EventKeyboard) {
+    if(this.loading) return;
+    if(this.failed) { this.failed=false; return; }
     switch (event.keyCode) {
-      case KeyCode.ENTER: this.run.activate('primary'); break;
-      case KeyCode.KEY_R: this.run.activate('turn'); break;
-      case KeyCode.KEY_E: this.run.activate('execute'); break;
-      case KeyCode.KEY_Q: this.run.activate('shock'); break;
+      case KeyCode.ENTER: this.book.key('primary'); break;
+      case KeyCode.DIGIT_1: this.book.key('pick1'); break;
+      case KeyCode.DIGIT_2: this.book.key('pick2'); break;
+      case KeyCode.DIGIT_3: this.book.key('pick3'); break;
+      case KeyCode.KEY_R: this.book.key('turn'); break;
+      case KeyCode.KEY_E: this.book.key('execute'); break;
+      case KeyCode.KEY_Q: this.book.key('shock'); break;
+      case KeyCode.KEY_V: this.book.key('video'); break;
+      case KeyCode.KEY_H: this.book.key('hall'); break;
+      case KeyCode.KEY_B: this.book.key('rank'); break;
+      case KeyCode.KEY_F: this.book.key('settle'); break;
+      case KeyCode.KEY_S: this.book.key('share'); break;
+      case KeyCode.KEY_O: this.book.key('settings'); break;
+      case KeyCode.KEY_N: this.book.key('new'); break;
       case KeyCode.KEY_P:
       case KeyCode.ESCAPE:
-        if (this.run.battle.phase === 'paused') this.run.activate('primary');
-        else this.hide();
+        this.book.key('back');
         break;
     }
   }
 
-  private render() {
-    const b = this.run.battle;
-    const { back, focus } = this.run.camera;
-    this.node.setPosition(focus.x + back.x * Math.cos(ELEVATION) * 38,
-      Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
+  private cameraPose() {
+    const { eye, focus } = this.run.camera;
+    this.node.setPosition(eye.x, eye.y, eye.z);
     this.aim.set(focus.x, 0, focus.z);
     this.node.lookAt(this.aim);
-    pose(this.hero, b.player, b.facing, heroPose(b));
+  }
 
-    for (const [id, node] of this.units) {
-      if (b !== this.previous || !b.enemies.some(e => e.id === id)) {
-        node.active = false;
-        this.pool.push(node);
-        this.units.delete(id);
-      }
-    }
-    this.previous = b;
-
+  private render() {
+    const b=this.run.battle;
+    this.cameraPose();
+    this.scenery.update(b);
+    this.stage.update(b,this.hiddenHall,this.run);
     for (const e of b.enemies) {
-      let node = this.units.get(e.id);
-      if (!node) {
-        node = this.pool.pop() ?? instantiate(this.template);
-        if (node.parent !== this.actors) this.actors.addChild(node);
-        node.active = true;
-        this.units.set(e.id, node);
-      }
-      pose(node, e.pos, e.facing, enemyPose(e, b.ms));
+      const marked = b.marked(e);
+      if (!marked && e.hp === e.maxHp) continue;
+      const anchors = headMarkers.get(e.kind)!;
+      this.run.camera.headMarkers.set(e.pos, marked ? anchors.execute : anchors.health);
     }
-
     this.paint.begin();
-    paintBattle(this.paint, this.run);
+    this.book.paint(this.paint);
     this.paint.end();
   }
+
 }

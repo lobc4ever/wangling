@@ -13,6 +13,18 @@ export class Score {
   private clearAwarded = false;
   private credited = new Set<number>();
 
+  snapshot() {
+    return { parts: { ...this.parts }, chain: this.chain, bestChain: this.bestChain, clean: this.clean,
+      lastKill: this.lastKill, counterUntil: this.counterUntil, clearAwarded: this.clearAwarded,
+      credited: Array.from(this.credited) };
+  }
+
+  restore(saved: ReturnType<Score['snapshot']>) {
+    const { credited, ...fields } = saved;
+    Object.assign(this, fields);
+    this.credited = new Set(credited);
+  }
+
   get total() { return this.parts.kills + this.parts.combo + this.parts.skill + this.parts.clear; }
 
   expire(now: number) {

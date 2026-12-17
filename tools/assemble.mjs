@@ -9,6 +9,32 @@ const SUPPORTED_MODEL_HASH = 'ea1aed067b9e956fea7970868584d7883fd7b690c4a8acd0f7
 const SCRIPT_UUID = '760bacce-d27c-4357-9e29-acd74ca0df53';
 const SCENE_UUID = '8cdfd3bb-514c-4648-889f-5e1bbfb71a89';
 const GAME_SCENE = '01_CourtyardBattle';
+const stages = ['01_Courtyard', '03_Bamboo', '05_WildGeese'];
+const models = ['Skull', 'Sentinel', 'Marshal'];
+
+function addSceneNode(target, source, name) {
+  const root = source[1]._children.find(ref => source[ref.__id__]._name === name);
+  if (!root) throw new Error('底稿缺少节点 ' + name);
+  const mapped = new Map([[1, 1]]);
+  function copy(value) {
+    if (Array.isArray(value)) return value.map(copy);
+    if (!value || typeof value !== 'object') return value;
+    if ('__id__' in value) {
+      const old = value.__id__;
+      if (!mapped.has(old)) {
+        const index = target.length;
+        mapped.set(old, index);
+        target.push(null);
+        target[index] = copy(source[old]);
+      }
+      return { __id__: mapped.get(old) };
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, copy(field)]));
+  }
+  const ref = copy(root);
+  target[ref.__id__]._active = false;
+  target[1]._children.push(ref);
+}
 
 function serializeScriptId(uuid) {
   const hex = uuid.replaceAll('-', '');
@@ -55,15 +81,24 @@ async function assemble(archive, output) {
     const files = await readdir(join(workspace, 'game'));
     for (const name of files.filter(name => name.endsWith('.ts'))) {
       const file = await readFile(join(workspace, 'game', name), 'utf8');
-      await writeFile(join(game, name), file.replace(/(from '\.\/[^']+)\.ts'/g, "$1'"));
+      await writeFile(join(game, name), file.replace(/(from '\.\/[^']+)\.ts'/g, "$1'")
+        .replace(/(from ')\.\.\/enemy-atlas\/assets\/Atlas\/([^']+)\.ts'/g, "$1../../Atlas/$2'"));
     }
     const entry = await readFile(join(workspace, 'creator', 'CourtyardEntry.ts'), 'utf8');
-    await writeFile(join(src, 'CourtyardEntry.ts'), entry.replace(/(from ')\.\.\/game\/([^']+)\.ts'/g, "$1./game/$2'"));
+    await writeFile(join(src, 'CourtyardEntry.ts'), entry.replace(/(from ')\.\.\/game\/([^']+)\.ts'/g, "$1./game/$2'")
+      .replace(/(from ')\.\.\/enemy-atlas\/assets\/Atlas\/([^']+)\.ts'/g, "$1../Atlas/$2'"));
+    const atlas = join(workspace, 'enemy-atlas', 'assets', 'Atlas');
+    await cp(atlas, join(assets, 'Atlas'), { recursive: true, errorOnExist: true, force: false });
+    await cp(atlas + '.meta', join(assets, 'Atlas.meta'), { errorOnExist: true, force: false });
     await json(join(src, 'CourtyardEntry.ts.meta'), {
       ver: '4.0.24', importer: 'typescript', imported: true, uuid: SCRIPT_UUID, files: [], subMetas: {}, userData: {},
     });
 
-    const objects = JSON.parse(await readFile(join(assets, '01_Courtyard.scene'), 'utf8'));
+    const sourceScenes = await Promise.all(stages.map(async name =>
+      JSON.parse(await readFile(join(assets, name + '.scene'), 'utf8'))));
+    const [objects] = sourceScenes;
+    addSceneNode(objects, sourceScenes[1], 'Sentinel');
+    addSceneNode(objects, sourceScenes[2], 'Marshal');
     const [asset, scene] = objects;
     asset._name = GAME_SCENE;
     scene._name = GAME_SCENE;
@@ -76,7 +111,29 @@ async function assemble(archive, output) {
     objects[reviewRef.__id__].__type__ = serializeScriptId(SCRIPT_UUID);
     const sceneMeta = JSON.parse(await readFile(join(assets, '01_Courtyard.scene.meta'), 'utf8'));
     sceneMeta.uuid = SCENE_UUID;
-    await json(join(assets, GAME_SCENE + '.scene'), objects);
+    // Leave all source scenes intact. Export only reachable records so inactive
+    // gallery meshes and the superseded hero never enter the campaign bundle.
+    scene._children = scene._children.filter(ref =>
+      !/^(Stage01|Wayfarer|Skull_\d+)$/.test(objects[ref.__id__]._name));
+    const records = [];
+    const indices = new Map();
+    function reachable(value) {
+      if (!value || typeof value !== 'object') return value;
+      if (Array.isArray(value)) return value.map(reachable);
+      if ('__id__' in value) {
+        const id = value.__id__;
+        if (!indices.has(id)) {
+          const index = records.length;
+          indices.set(id,index);
+          records.push(null);
+          records[index] = reachable(objects[id]);
+        }
+        return { __id__:indices.get(id) };
+      }
+      return Object.fromEntries(Object.entries(value).map(([k,v]) => [k,reachable(v)]));
+    }
+    reachable({__id__:0});
+    await json(join(assets, GAME_SCENE + '.scene'), records);
     await json(join(assets, GAME_SCENE + '.scene.meta'), sceneMeta);
 
     const build = JSON.parse(await readFile(join(project, 'review-build.json'), 'utf8'));
@@ -86,21 +143,36 @@ async function assemble(archive, output) {
     const packageFile = join(project, 'package.json');
     const manifest = JSON.parse(await readFile(packageFile, 'utf8'));
     manifest.name = 'Yanjin-Courtyard';
+    manifest.version = JSON.parse(await readFile(join(workspace, 'package.json'), 'utf8')).version;
     manifest.uuid = 'fa8a93f8-6836-4d61-888e-0b22304df23a';
     await json(packageFile, manifest);
-    await json(join(project, 'courtyard-build.json'), {
-      ...build, name: 'courtyard', outputName: 'courtyard',
+    const config = {
+      ...build, name: 'courtyard', outputName: 'courtyard', debug: false,
       scenes: [{ url: 'db://assets/' + GAME_SCENE + '.scene', uuid: SCENE_UUID }],
       startScene: SCENE_UUID,
+    };
+    await json(join(project, 'courtyard-build.json'), config);
+    await json(join(project, 'wechat-build.json'), {
+      ...config, platform: 'wechatgame', name: 'Yanjin', outputName: 'wechatgame',
+      packages: { wechatgame: { orientation: 'portrait', appid: 'touristappid' } },
     });
+    // The model-review gallery is not part of the campaign scene.
+    if (process.argv.includes('--candidate')) {
+      await rename(join(assets, 'resources'), join(project, 'review-images'));
+      await rename(join(assets, 'resources.meta'), join(project, 'review-images.meta'));
+      await rename(join(project, 'README.md'), join(project, 'README-gallery-v2.2.0.md'));
+      await cp(join(workspace,'docs','MUT-220.md'), join(project,'README.md'));
+      const log = '\n\n' + await readFile(join(workspace,'MODLOG.md'),'utf8');
+      await writeFile(join(project, 'MODLOG.md'), log, { flag: 'a' });
+    }
 
     await destinationMustBeNew(target);
     await rename(project, target);
-    const models = join(workspace, 'preview', 'public', 'models');
-    await mkdir(models, { recursive: true });
-    const names = ['Stage01.glb', 'Wayfarer.glb', 'Skull.glb'];
-    for (const name of names) await cp(join(target, 'assets', 'Models', name), join(models, name));
-    await json(join(models, 'courtyard.json'), { assets: names });
+    const previewModels = join(workspace, 'preview', 'public', 'models');
+    await mkdir(previewModels, { recursive: true });
+    const names = models.map(name => name + '.glb');
+    for (const name of names) await cp(join(target, 'assets', 'Models', name), join(previewModels, name));
+    await json(join(previewModels, 'courtyard.json'), { assets: names });
     console.log('Creator 工程 ' + (relative(workspace, target) || target));
     console.log('启动场景 assets/' + GAME_SCENE + '.scene');
     console.log('浏览器预览已识别本地底稿。');
@@ -109,7 +181,8 @@ async function assemble(archive, output) {
   }
 }
 
-await assemble(process.argv[2] && resolve(process.argv[2]), process.argv[3]).catch(error => {
+const [archive, output] = process.argv.slice(2).filter(arg => arg !== '--candidate');
+await assemble(archive && resolve(archive), output).catch(error => {
   console.error(error.message);
   process.exitCode = 1;
 });

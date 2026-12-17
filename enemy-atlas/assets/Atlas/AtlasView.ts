@@ -30,11 +30,18 @@ export class InkRenderer {
   private cache = new Map<Ink, Mesh>()
   private slots = new Map<Ink, MeshRenderer[]>()
   private material = new Material()
-  constructor(private host: Node) {
+  constructor(private host: Node, wet=false) {
     this.material.initialize({
       effectName: 'builtin-unlit',
       defines: { USE_VERTEX_COLOR: true },
-      states: { rasterizerState: { cullMode: gfx.CullMode.NONE } },
+      states: {
+        rasterizerState: { cullMode: gfx.CullMode.NONE },
+        ...(wet ? {
+          depthStencilState: { depthWrite: false },
+          blendState: { targets: [{ blend: true, blendSrc: gfx.BlendFactor.SRC_ALPHA,
+            blendDst: gfx.BlendFactor.ONE_MINUS_SRC_ALPHA }] },
+        } : {}),
+      },
     })
   }
   show(parts: Part[]) {

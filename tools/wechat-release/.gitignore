@@ -1,0 +1,17 @@
+# 真实凭证与本地配置：严禁入库
+config.local.json
+*.key
+*.pem
+*.p12
+.env
+.env.*
+
+# CI 运行时产物
+node_modules/
+out/
+*.qrcode.png
+qrcode-*.png
+*.log
+
+# 报告输出（如需归档，请显式 git add -f 且确认无敏感信息）
+reports/*.json

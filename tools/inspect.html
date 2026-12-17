@@ -1,0 +1,29 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>山河卷 · 无面行者 | SJ-08</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f6f1;color:#171914;font:16px "Microsoft YaHei",sans-serif}
+main{max-width:1180px;width:93%;margin:auto}header,nav,footer,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{border-bottom:2px solid;padding:27px 0 18px}h1,h2{margin:0;font:clamp(30px,4vw,52px) KaiTi,serif;font-weight:600;letter-spacing:.1em}
+h2{font-size:32px}sup{background:#b02018;color:white;padding:7px 4px;writing-mode:vertical-rl;letter-spacing:.2em}
+code{font:14px Consolas,monospace;letter-spacing:.06em}header code,footer span:last-child,.bar code{margin-left:auto}
+nav{padding:12px 0;gap:5px}button,select{background:none;border:1px solid transparent;color:inherit;padding:10px 15px;cursor:pointer;font:inherit}
+button:hover,select{border-color:#999}button[aria-pressed=true],#play{color:white;background:#171914}
+#bones{margin-left:auto}.stage{position:relative;height:clamp(320px,53vh,630px);background:#fff;overflow:hidden}
+canvas{width:100%;height:100%;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+aside{position:absolute;left:3%;top:6%;pointer-events:none}aside code{color:#a22218;display:block;margin-bottom:10px}
+small{position:absolute;bottom:5%;right:3%;color:#696861;pointer-events:none}
+.bar{padding:16px 0}input{accent-color:#b02018;flex:1;min-width:70px;cursor:pointer}
+#keys{display:grid;grid-template-columns:repeat(var(--count),1fr);gap:4px}#keys button{border-top:2px solid #211d16;padding:12px 1px}
+#keys button[aria-pressed=true]{background:#b02018;border-top-color:#b02018}#keys code{display:block;font-size:12px;margin-top:9px}
+footer{font-size:13px;color:#5c5950;border-top:1px solid #97948c;padding:16px 0;margin-top:22px}
+@media(max-width:780px){#keys{grid-template-columns:repeat(4,1fr)}.stage{height:42vh}button,select{padding:8px 6px;font-size:14px}aside{top:4%}aside h2{font-size:22px}nav{gap:2px}header code{font-size:12px}#bones{margin-left:0}footer span:last-child{margin-left:0}}
+</style></head>
+<body><main>
+<header><sup>山河卷</sup><h1>无面行者</h1><code>SJ–08 &nbsp; / &nbsp; 动作谱</code></header>
+<nav><select id="clip" aria-label="动作"></select>
+<button id="bones" aria-pressed="false">骨骼</button><button id="side">侧视</button><button id="above">俯视</button><button id="front">正视</button><button id="back">背视</button></nav>
+<div class="stage"><canvas></canvas><aside><code id="mark"></code><h2></h2></aside><small>拖动旋转　·　滚轮缩放</small></div>
+<div class="bar"><button id="play">播放</button><select id="rate" aria-label="速度"><option value=".125">⅛ 速</option><option value=".25">¼ 速</option><option value=".5">½ 速</option><option value="1" selected>原速</option></select><input type="range" aria-label="进度" min="0" step="1"><code id="time"></code></div>
+<div id="keys"></div>
+<footer><span>原地动作　·　飞墨粒子与招式请打开 Yanjin.html 查看</span><span>{{bones}} 根骨骼　/　{{count}} 个三角面　/　v{{version}}</span></footer>
+</main><script id="model" type="application/octet-stream"></script><script id="app"></script></body></html>

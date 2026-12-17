@@ -6,12 +6,12 @@ const { sin, cos, min, max, abs, floor } = Math;
 const INK = 0x102436,
     DEEP = 0x112037,
     SLATE = 0x305367,
-    JADE = 0x148686,
-    ICE = 0x8fffee;
-const BRASS = 0xb27632,
-    GOLD = 0xffc258,
-    FIRE = 0xffed9b,
-    WHITE = 0xfffee4;
+    JADE = 0x465a60,
+    ICE = 0xb5c4c1;
+const BRASS = 0x94663c,
+    GOLD = 0xc89c54,
+    FIRE = 0xecd194,
+    WHITE = 0xe8e0c7;
 const CHIP = [INK, BRASS, INK, GOLD, WHITE, JADE];
 const RIBBON = [
     [0.99, -0.55, DEEP, INK, 1, 0.03],
@@ -708,7 +708,7 @@ export class Warden {
         const { startZ: l, endZ: r, halfWidth, offset } = this.lanes;
         const x = s * offset,
             heat = s > 0 ? GOLD : ICE,
-            body = s > 0 ? BRASS : JADE;
+            body = s > 0 ? 0x9e3223 : JADE;
         const a = 1 - smooth(t, 0, 25),
             rise = smooth(t, -23, -5) * (1 - smooth(t, 0, 5));
         const crest = this.v(x, 0.044, l + 0.548 * (r - l)),
@@ -724,7 +724,8 @@ export class Warden {
                 const u = i / seg,
                     fuzz = w * (0.66 + hash(i + s * 71) * 0.4) * max(0, sin(u * PI)) ** 0.46;
                 const z = l + (r - l) * u,
-                    v = a * (!j ? 0.56 : j === 1 ? 0.79 : 1) * (0.69 + 0.31 * clamp(age));
+                    v = a * (!j ? .29 : j === 1 ? .56 : .51) * (.61 + .39 * clamp(age))
+                        * (s > 0 ? 1 : .27 + .73*smooth(sin(u*44),-.5,.65));
                 this.g.pair(i, this.v(x - fuzz, 0, z), this.v(x + fuzz, 0, z), c, v, c, v, UNDER);
             }
         }
@@ -744,6 +745,8 @@ export class Warden {
                     UNDER,
                 );
             }
+            // The silver lane uses alternating dabs instead of a second chevron pattern.
+            if (s < 0) continue;
             for (let i = 0; i < 3; i++) {
                 this.slot = m;
                 const z = l + 0.27 + (r - l - 0.38) * ((i + clamp(age)) / 3);

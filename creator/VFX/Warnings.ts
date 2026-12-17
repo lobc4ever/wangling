@@ -1,4 +1,4 @@
-import { Batch, Point, View, V, PI, TAU, clamp, WARNING, UNDER, identity } from './Geometry';
+import { Batch, Point, View, V, PI, TAU, clamp, hash, WARNING, UNDER, identity } from './Geometry';
 
 export type Shape = 'circle' | 'sweep' | 'fan' | 'line' | 'push' | 'shot' | 'volley';
 /** Structural superset of game/battle.ts Warning. Times use the battle clock in ms.
@@ -22,10 +22,8 @@ export interface EnemyTells {
 }
 
 const MAX_TELLS = 64;
-const GOLD = 0xffc051,
-    JADE = 0x5debdc,
-    BRIGHT = 0xfffff4;
-const rim = 4.6;
+const GOLD = 0xc89c54, CINNABAR = 0x9e3223, SILVER = 0x829b9e;
+const rim = 6.2; // includes translucent capillary fringe
 export class Warnings {
     private readonly a = new V();
     private readonly b = new V();
@@ -70,9 +68,14 @@ export class Warnings {
             this.add(e.secondWarning, ms, e.id);
         }
     }
+    private get steps() { return this.count > 32 ? 60 : 120; }
+    get reserve() {
+        // Full sweep + twelve teeth. Even the longest track uses <= 116 vertices.
+        return this.count * (2 * (this.steps + 1) + 36);
+    }
     flush(ms: number) {
         this.batch.frame = identity;
-        const limit = this.count > 32 ? 60 : 120;
+        const limit = this.steps;
         for (let i = 0; i < this.count; i++) {
             const t = this.slots[i]!;
             this.paint(t, clamp((ms - t.start) / (t.impact - t.start)), i < this.count - 1, limit);
@@ -90,40 +93,36 @@ export class Warnings {
         const fx = dx / len,
             fz = dz / len;
         const shot = t.move === 'shot' || t.move === 'volley';
-        const hue = t.side === 'R' ? JADE : t.side === 'L' ? GOLD : p > 0.78 ? 0xffe5a6 : BRIGHT;
-        const half = Math.min(r * 0.42, Math.max(0.012, this.view.pixel * rim * 0.5));
+        const hue = t.side === 'R' ? SILVER : t.side === 'L' || !later ? CINNABAR : GOLD;
+        const mid = (t.reach ?? 0)*.5;
+        const pixel = this.view.groundPixel(x+mid*fx,z+mid*fz);
+        const half = Math.min(r * 0.42, Math.max(0.012, pixel * rim * 0.5));
         if (t.move !== 'fan' && t.reach !== undefined) {
             if (!(t.reach > 0) || !Number.isFinite(t.reach)) return;
-            const reach = t.reach,
-                neck = shot ? reach : Math.max(0, reach - Math.min(0.5, reach * 0.35));
+            const reach = t.reach, right = t.side === 'R';
+            const rail = right ? 4 : shot ? 3 : 2;
+            // Keep the full rectangular inTrack footprint. Feathers are inside it.
             for (let s = -1; s <= 1; s += 2) {
                 const bx = x + s * r * fz,
                     bz = z - s * r * fx;
-                const k = shot ? 2 : 0;
-                this.line(bx, bz, bx + fx * neck, bz + fz * neck, half, hue, p, k, neck / 0.85);
-                if (!shot)
-                    this.line(bx + fx * neck, bz + fz * neck, x + reach * fx, z + reach * fz, half, hue, p, 0);
+                this.line(bx, bz, bx + fx * reach, bz + fz * reach, half, hue, p, rail, reach / .91);
+                const end = s > 0 ? reach : 0;
+                const cx = x + end*fx, cz = z + end*fz;
+                this.line(cx-r*fz,cz+r*fx,cx+r*fz,cz-r*fx,half*.7,hue,p,2);
             }
-            if (!shot) {
-                const m = Math.min(0.24, r * 0.74);
-                for (let u = 0.65 + p * 0.65; u < Math.min(16, reach - 0.15); u++) {
-                    const bx = x + fx * u,
-                        bz = z + fz * u;
-                    for (let s = -1; s <= 1; s += 2)
-                        this.line(
-                            bx - fx * 0.28 + s * fz * m,
-                            bz - fz * 0.28 - s * fx * m,
-                            bx,
-                            bz,
-                            half * 0.59,
-                            hue,
-                            p,
-                            0,
-                        );
+            // Left: advancing split nibs. Right: alternating long and short dabs.
+            const m = Math.min(.28, r*.69);
+            for (let j=0; j<12; ++j) {
+                const u = .51 + p*.43 + j*(right ? .81 : 1.14);
+                if (u >= reach) break;
+                const bx = x + fx*u, bz = z + fz*u;
+                if (right) {
+                    const d = j%2 ? .37 : .12;
+                    this.line(bx-fx*d,bz-fz*d,bx,bz,half*.94,hue,p,5);
+                } else {
+                    for (let s=-1; s<=1; s+=2)
+                        this.line(bx-fx*.34+s*fz*m,bz-fz*.34-s*fx*m,bx,bz,half*.57,hue,p,5);
                 }
-            } else if (t.side) {
-                // Warden's gold/jade core remains readable with all decorative effects disabled.
-                this.line(x, z, x + fx * reach, z + fz * reach, half * 0.6, hue, p, 3);
             }
         } else {
             const fan = t.move === 'fan';
@@ -139,7 +138,8 @@ export class Warnings {
                     theta = start + arc * u,
                     vx = Math.cos(theta),
                     vz = Math.sin(theta);
-                const w = half * (boss ? 1.38 : 1);
+                // Vary pressure symmetrically. Centre line stays at exactly r.
+                const w = half * (boss ? 1.35 : 1) * (.96 + .16*Math.sin(5*theta) + .11*Math.sin(11*theta+1));
                 this.a.set(x + (r - w) * vx, 0, z + (r - w) * vz);
                 this.b.set(x + (r + w) * vx, 0, z + (r + w) * vz);
                 this.batch.pair(i, this.a, this.b, hue, 1, hue, 1, WARNING, u, p, later ? 1 : 0);
@@ -147,19 +147,23 @@ export class Warnings {
             if (fan) {
                 for (let j = 0; j <= 1; j++) {
                     const theta = start + j * arc;
-                    this.line(x, z, x + r * Math.cos(theta), z + r * Math.sin(theta), half, hue, p, 0);
+                    this.line(x, z, x + r * Math.cos(theta), z + r * Math.sin(theta), half, hue, p, 2);
                 }
             }
-            if (boss)
-                for (let j = 0; j < 16; j++) {
-                    const theta = start + (TAU * j) / 16,
+            if (!fan) {
+                const count = boss ? 12 : 5;
+                for (let j = 0; j < count; j++) {
+                    const theta = start + TAU * (j+.22*hash(j)) / count,
                         vx = Math.cos(theta),
                         vz = Math.sin(theta);
-                    this.a.set(x + (r - half) * vx - 0.07 * vz, 0, z + (r - half) * vz + 0.07 * vx);
-                    this.b.set(x + (r - half) * vx + 0.07 * vz, 0, z + (r - half) * vz - 0.07 * vx);
-                    this.tooth.set(x + (r - 0.24) * vx, 0, z + (r - 0.24) * vz);
-                    this.batch.tri(this.a, this.b, this.tooth, j / 16 < p ? GOLD : hue, 0.96, 0.96, 0.4, UNDER);
+                    const h = half*(boss ? 1.5 : .76);
+                    const tip = r - h*(1.6+hash(j+4)*1.49);
+                    this.a.set(x + r*vx-h*vz,0,z+r*vz+h*vx);
+                    this.b.set(x + r*vx,0,z+r*vz);
+                    this.tooth.set(x+tip*vx+h*vz,0,z+tip*vz-h*vx);
+                    this.batch.tri(this.a,this.b,this.tooth,j/count < p ? GOLD : hue,.81,.91,.13,UNDER);
                 }
+            }
         }
         this.drawn++;
     }

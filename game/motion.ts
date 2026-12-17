@@ -1,10 +1,27 @@
 import type { CourtyardBattle, Enemy } from './battle.ts';
 import { isBoss, isTwin } from './waves.ts';
 
-export type Motion = { clip: string; ms: number; blend?: number };
+export type Motion = { clip: string; ms: number; blend?: number; skillPose?: boolean };
 const at = (clip: string, ms: number): Motion => ({clip, ms: Math.max(0, ms)});
 const contacts = [180, 420, 720];
 export const LONG_START = 2400, LONG_END = 2800;
+
+// Retiming the authored backswing, contact and release is presentation only.
+// Each row is [windup pose, contact pose, end pose, windup ms, total ms].
+const skills = {
+  crescent: [336, 420, 589, 72, 310],
+  charge:   [623, 720, 1100, 64, 410],
+  shock:    [536, 720, 1235, 112, 600],
+  execute:  [118, 180, 330, 52, 345],
+} as const;
+function skillMotion(kind: keyof typeof skills, age: number) {
+  const [start, contact, end, wind, duration] = skills[kind];
+  if (age >= duration || age < 0) return;
+  const t=(age-wind)/(duration-wind);
+  const ms=age<wind ? start + (contact-start)*(age/wind)**1.55
+    : contact + (end-contact)*t*(1.72-.72*t);
+  return {clip:'Three_Beats',ms,skillPose:true};
+}
 
 // Sample from the simulation clock, including the restored roll and the contact
 // that actually landed. Pausing or missing a render cannot advance a hit.
@@ -18,10 +35,11 @@ export function heroMotion(b: CourtyardBattle): Motion {
   if (a?.kind === 'auto' && age < (a.beat === 2 ? 400 : 225)) {
     return at(attack, age + contacts[a.beat ?? 0]);
   }
-  if (a && ['crescent','charge','shock','execute'].includes(a.kind) && age < 410) {
-    return at('Three_Beats', age + (a.kind === 'crescent' ? 420 : 720));
+  if (a && (a.kind==='crescent' || a.kind==='charge' || a.kind==='shock' || a.kind==='execute')) {
+    const skill=skillMotion(a.kind,age);
+    if (skill) return skill;
   }
-  if (b.chargeAt !== null) return at('Three_Beats', 525 + Math.min(98, (b.ms-b.chargeAt)*.12));
+  if (b.chargeAt !== null) return {clip:'Three_Beats',ms:525+Math.min(98,(b.ms-b.chargeAt)*.12),skillPose:true};
   const wind = b.windup;
   if (wind) return at(attack, contacts[wind.beat] - (1-wind.amount)*80);
   if (long) return {clip:'Run_Long', ms:running, blend:Math.min(1,(running-LONG_START)/(LONG_END-LONG_START))};

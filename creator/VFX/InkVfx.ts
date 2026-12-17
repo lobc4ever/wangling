@@ -263,6 +263,9 @@ export class InkVfx extends Component {
         const s = this.system;
         readFrame(s.view, this.main.node);
         s.view.halfHeight = this.main.orthoHeight;
+        s.view.perspective = this.main.projection === Camera.ProjectionType.ORTHO ? 0 :
+            Math.tan(this.main.fov * Math.PI / 360) /
+            (this.main.fovAxis === Camera.FOVAxis.VERTICAL ? 1 : this.main.camera.aspect);
         s.draw(f);
         this.submit(this.usesField, false);
     }

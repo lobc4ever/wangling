@@ -8,6 +8,7 @@ import {
     PI,
     BRUSH,
     BEAD,
+    MIST,
     INK,
     PAPER,
     identity,
@@ -38,6 +39,9 @@ export interface Crescent {
     radius: number;
     degrees?: number;
     holdMs?: number;
+    reverse?: boolean;
+    /** Older ActorStage callers stop supplying this data at 266 ms. */
+    durationMs?: number;
 }
 /** Rows follow the animated Wash bones, including the baked 184/184/258 ms exposure.
  * The analytic arc is also usable for an unrigged skill such as the swipe crescent. */
@@ -58,7 +62,7 @@ export class Slash {
     ) {}
     hero(pose: HeroPose, clip: string, elapsedMs: number, q: Quality) {
         this.beat = 0;
-        if (q === 'off' || !(clip === 'Three_Beats' || clip === 'Run_Attack' || clip === 'Run_Long_Attack')) return;
+        if (!(clip === 'Three_Beats' || clip === 'Run_Attack' || clip === 'Run_Long_Attack')) return;
         let j = 0;
         while (j < 3 && (elapsedMs < BEATS[j][0] || elapsedMs >= BEATS[j][3])) j++;
         if (j === 3 || !Number.isFinite(elapsedMs)) return;
@@ -66,13 +70,12 @@ export class Slash {
         const times = BEATS[j],
             t = elapsedMs - times[1],
             n = pose.washCount;
-        if (n < 2) {
+        if (n < 2 || q === 'off' || pose.wash[n >> 1].right.length() < 0.012) {
             const ease = smooth(elapsedMs, times[0], times[2]),
                 fade = 1 - smooth(elapsedMs, times[2], times[3]);
-            this.arc(pose.root, j === 2 ? 2.35 : 2.0, j === 1 ? -1 : 1, 2.87, ease, fade, j + 1, q);
+            this.arc(pose.root, j === 2 ? 2.1 : 1.7, j === 1 ? -1 : 1, 155*PI/180, ease, 1, j + 1, q, fade);
             return;
         }
-        if (pose.wash[n >> 1].right.length() < 0.012) return;
         for (let i = 0; i < n; i++) {
             const frame = pose.wash[i],
                 row = this.rows[i],
@@ -85,8 +88,8 @@ export class Slash {
             frame.axis(row.w, along.x, along.y, along.z);
             row.scale = row.w.length();
             row.p.add(row.w, (0.052 * sin(11 * u) - 0.039) * pressure);
-            row.w.times(0.446 * pressure);
-            frame.axis(row.h, 0.069, 0.241, -0.012).times(pressure);
+            row.w.times((j === 2 ? 0.76 : 0.6) * pressure);
+            frame.axis(row.h, 0.069, 0.29, -0.012).times(pressure);
             row.opacity = min(1, 5.6 * pressure) * (1 - 0.25 * u * u) * smooth(row.scale, 0.008, 0.16);
         }
         this.ribbon(n, q, j + 1);
@@ -94,19 +97,24 @@ export class Slash {
         if (t >= 0 && t < (j === 2 ? 180 : 140)) this.flecks(this.rows[0].p, t / (j === 2 ? 180 : 140), q, j + 1);
     }
     crescent(c: Crescent, q: Quality) {
-        if (q === 'off' || !(c.elapsedMs >= 0) || !(c.radius > 0) || !Number.isFinite(c.radius)) return;
-        const age = clamp((c.elapsedMs - (c.holdMs ?? 0)) / 230);
+        if (!(c.elapsedMs >= 0) || !(c.radius > 0) || !Number.isFinite(c.radius)) return;
+        const age = clamp((c.elapsedMs - (c.holdMs ?? 0)) / (c.durationMs ?? 230));
         if (age >= 1) return;
+        const back = !!c.reverse;
+        const head = .055 + .945 * smooth(age, 0, back ? .44 : .37);
+        const travel = back ? 1 - smooth(age, .12, .97) : smooth(age, .10, .72);
+        const r = c.radius * (.29 + .71 * travel);
+        const fade = 1 - smooth(age, back ? .69 : .74, 1);
         this.arc(
             c.root,
-            c.radius,
-            1,
+            r,
+            back ? -1 : 1,
             (clamp(c.degrees ?? 140, 1, 360) * PI) / 180,
-            1,
-            1 - age * age * 0.76,
+            head,
+            1 - .36 * smooth(age, .75, 1),
             0,
             q,
-            1 - age,
+            fade, age,
         );
     }
     private arc(
@@ -119,33 +127,37 @@ export class Slash {
         seed: number,
         q: Quality,
         alpha = 1,
+        age = 0,
     ) {
-        const n = q === 'high' ? 81 : q === 'medium' ? 51 : 29;
+        const n = q === 'high' ? 69 : q === 'medium' ? 45 : 29;
         for (let i = 0; i < n; i++) {
             const row = this.rows[i],
                 u = i / (n - 1),
                 phi = sign * ((1 - u * span) * head - 0.5) * sweep;
             const x = sin(phi),
                 z = cos(phi),
-                lift = (seed === 0 ? 0.24 : 0.62) + (seed === 2 ? -0.36 : 0.36) * sin(phi);
+                lift = seed === 0 ? .44 + .24 * sin(phi) + .14 * sin(age * PI) : .62 + (seed === 2 ? -.36 : .36) * sin(phi);
             const pressure =
                 sin(PI * u) ** 0.51 * (1.25 - 0.64 * u) * (1 + 0.1 * cos(17 * u) + 0.058 * sin(35 * u + seed));
-            const width = pressure * (seed === 0 ? 0.35 : 0.29) * span * head;
-            root.point(row.p, x * (r - width * 0.43), lift, z * (r - width * 0.43));
+            const width = pressure * (seed === 0 ? 0.49 : 0.37) * span * head * (q === 'off' ? .63 : 1);
+            // The sharp lip, not the middle of the trailing wash, reaches the cast radius.
+            const radius = r - width * .66;
+            root.point(row.p, x * radius, lift, z * radius);
             root.axis(row.w, x * width, -0.09 * pressure, z * width);
             root.axis(row.h, 0.035 * pressure, 0.18 * pressure, 0);
-            row.opacity = clamp(alpha * 1.5) * min(1, pressure * 6) * span;
+            row.opacity = alpha * min(1, pressure * 6) * span;
             row.scale = 1;
         }
         this.ribbon(n, q, seed);
-        const count = q === 'high' ? 63 : q === 'medium' ? 32 : 10;
+        if (q === 'off') return;
+        const count = q === 'high' ? 55 : q === 'medium' ? 28 : 9;
         for (let i = 0; i < count; i++) {
             const u = hash(i * 5 + seed),
                 row = this.rows[floor((n - 1) * u)];
             this.p
                 .copy(row.p)
-                .add(row.w, 0.69 + hash(i + 8) * 0.94)
-                .add(row.h, hash(i + 5) * 2 - 1);
+                .add(row.w, .46 + hash(i + 8) * (.33 + 1.8 * age))
+                .add(row.h, (hash(i + 5) * 2 - 1) * (1 + 5 * age));
             const size = 0.018 + 0.085 * hash(i + 2) ** 3;
             this.g.sprite(
                 this.p,
@@ -158,11 +170,15 @@ export class Slash {
                 row.opacity * (0.5 + 0.42 * hash(i)),
                 BEAD,
             );
+            if (!seed && i % 3 === 0 && q !== 'low') {
+                this.p.copy(row.p).add(row.w, -sign * (1 + age * 2.8));
+                this.g.sprite(this.p, this.view.right, this.view.up, .51, .33, i, INK, row.opacity * .63, MIST, age, i);
+            }
         }
     }
     private ribbon(n: number, q: Quality, seed: number) {
         this.g.frame = identity;
-        for (let ridge = 0; ridge < (q === 'low' ? 1 : 2); ridge++)
+        for (let ridge = 0; ridge < (q === 'low' || q === 'off' ? 1 : 2); ridge++)
             for (let i = 0; i < n; i++) {
                 const row = this.rows[i],
                     axis = ridge ? row.h : row.w,
@@ -174,17 +190,25 @@ export class Slash {
                     a,
                     b,
                     INK,
-                    row.opacity * (ridge ? 0.77 : 1),
+                    row.opacity * (q === 'off' ? .12 : ridge ? 0.77 : 1),
                     INK,
-                    row.opacity * (ridge ? 0.77 : 1),
-                    BRUSH,
+                    row.opacity * (q === 'off' ? .86 : ridge ? 0.77 : 1),
+                    q === 'off' ? 0 : BRUSH,
                     u,
                     seed + ridge * 0.33,
                 );
             }
-        const tracks = q === 'high' ? 9 : q === 'medium' ? 5 : 2;
+        // A widening unbroken paper edge survives subpixel loss at combat zoom.
+        for (let i = 0; i < n; i++) {
+            const row = this.rows[i], u = i/(n-1);
+            const w = .29 + .12 * sin(8*u) + .055 * sin(33*u);
+            this.a.copy(row.p).add(row.w,.66 - w).add(row.h,-.12);
+            this.b.copy(row.p).add(row.w,.66).add(row.h,seed === 0 ? 0 : .11);
+            this.g.pair(i,this.a,this.b,seed === 3 ? 0xb95331 : 0xd2be92,row.opacity,PAPER,row.opacity);
+        }
+        const tracks = q === 'high' ? 6 : q === 'medium' ? 3 : q === 'low' ? 1 : 0;
         for (let j = 0; j < tracks; j++) {
-            const weight = 0.005 + 0.039 * hash(j + 17),
+            const weight = j === 0 ? .064 : 0.017 + 0.048 * hash(j + 17),
                 side = (j % 2 ? -1 : 1) * (0.55 + 0.57 * hash(j + 14));
             for (let i = 0; i < n; i++) {
                 const u = i / (n - 1),
@@ -199,7 +223,7 @@ export class Slash {
                     i,
                     this.a,
                     this.b,
-                    j === 0 || j === 5 ? PAPER : INK,
+                    j === 0 ? PAPER : seed === 3 && j === 1 ? 0xe4ac59 : j === 5 ? PAPER : INK,
                     row.opacity * (0.33 + 0.56 * hash(j + 3 * i)),
                 );
             }
@@ -256,15 +280,15 @@ export class Slash {
                     0.51 * t - 0.77 * t * t + 0.23 * factor * sin(3 * phi),
                     sin(phi) * factor,
                 );
-            const r = 0.013 + 0.083 * hash(i + 5) ** 3;
+            const r = (j === 3 ? .055 : .02) + .105 * hash(i + 5) ** 3;
             this.g.sprite(
                 this.v,
                 this.view.right,
                 this.view.up,
-                r,
+                j === 3 ? r * 2 : r,
                 r * (0.18 + 0.57 * hash(i + 1)),
                 phi,
-                INK,
+                j === 3 && i % 3 ? (i % 2 ? 0xe7ac50 : 0xac3925) : INK,
                 (1 - t * t) * 0.94,
                 BEAD,
             );

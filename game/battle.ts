@@ -38,6 +38,7 @@ export interface Warning {
   move?: 'shot' | 'push' | 'volley' | 'sweep';
   damage?: number;
   reverse?: boolean;
+  side?: 'L' | 'R';
 }
 export interface Enemy {
   id: number;
@@ -60,6 +61,14 @@ export interface Enemy {
   opened?: boolean;
   volleyNext?: boolean;
   chainVolley?: boolean;
+  spawnedAt?: number;
+  lastHitAt?: number;
+  blocked?: boolean;
+  retreating?: boolean;
+  partnerLostAt?: number;
+  attackAt?: number;
+  disabledSides?: number;
+  lastImpactAt?: number;
   walking: boolean;
 }
 export interface BattleResult {
@@ -122,6 +131,8 @@ export class CourtyardBattle {
   facing: Point = { x: 0, z: -1 };
   walking = false;
   startedMoving = false;
+  runMs = 0;
+  brakeAt = -Infinity;
   lessonDone = false;
   chargeAt: number | null = null;
   effects: Effect[] = [];
@@ -197,7 +208,7 @@ export class CourtyardBattle {
   // Store simulation data only. Stage rules and event handlers come from the current build.
   snapshot() {
     return {
-      number: this.stage.number, arrivals: this.arrivals, cursor: this.cursor, phase: this.phase,
+      number: this.stage.number, runMs: this.runMs, brakeAt: this.brakeAt, arrivals: this.arrivals, cursor: this.cursor, phase: this.phase,
       ms: this.ms, stepped: this.stepped, health: this.health, rage: this.rage, player: this.player,
       heading: this.heading, facing: this.facing, walking: this.walking, startedMoving: this.startedMoving,
       running: this.running, lessonDone: this.lessonDone, effects: [] as Effect[], enemies: this.enemies,
@@ -236,11 +247,16 @@ export class CourtyardBattle {
     this.invulnerableUntil = this.ms + 2000;
     this.running = this.walking = false;
     this.rolling = null;
+    this.runMs = 0;
     for (const enemy of this.enemies) {
       // In this engine arrows are pending line impacts. Preserve attacks outside the player's path.
       const incoming = (w: Warning) => (w.move === 'shot' || w.move === 'volley') && this.threatens(w, this.player);
-      if (enemy.secondWarning && incoming(enemy.secondWarning)) enemy.secondWarning = undefined;
+      if (enemy.secondWarning && incoming(enemy.secondWarning)) {
+        enemy.disabledSides = (enemy.disabledSides ?? 0) | 2;
+        enemy.secondWarning = undefined;
+      }
       if (enemy.warning && incoming(enemy.warning)) {
+        enemy.disabledSides = (enemy.disabledSides ?? 0) | (enemy.warning.side === 'R' ? 2 : 1);
         enemy.warning = enemy.secondWarning ?? null;
         enemy.secondWarning = undefined;
         if (!enemy.warning) enemy.recovery = this.ms + ENEMIES[enemy.kind].recovery;
@@ -340,6 +356,7 @@ export class CourtyardBattle {
     if (!this.canAct() || this.remaining('roll')) return false;
     const direction = unit(delta(target, this.player));
     this.facing = length(direction) ? direction : this.heading;
+    this.runMs = 0;
     this.rolling = { direction: this.facing, origin: { ...this.player }, start: this.ms };
     this.readyAt.roll = this.ms + COOLDOWN.roll;
     this.cancelCharge();
@@ -495,6 +512,12 @@ export class CourtyardBattle {
     this.spawn();
     const previous=this.player, flash=this.rollStart;
     this.movePlayer();
+    const speed = length(delta(this.player, previous)) * 1000 / STEP;
+    if (this.walking && speed >= 3.5) this.runMs += STEP;
+    else {
+      if (this.runMs && flash === undefined) this.brakeAt = this.ms;
+      this.runMs = 0;
+    }
     this.stride.tick(this,previous,flash);
     while (this.delayed[0]?.at <= this.ms) this.resolveDelayed();
     this.auto();
@@ -549,7 +572,7 @@ export class CourtyardBattle {
           return;
         }
         const enemy = {
-          id: arrival.id, kind: arrival.kind, pos, facing: unit(delta(this.player, pos)), hp: arrival.hp, maxHp: arrival.hp,
+          id: arrival.id, kind: arrival.kind, spawnedAt: this.ms, pos, facing: unit(delta(this.player, pos)), hp: arrival.hp, maxHp: arrival.hp,
           recovery: this.ms + 450, markUntil: 0, markedAtHalf: false, warning: null, walking: true,
         };
         units.push(enemy);
@@ -632,6 +655,8 @@ export class CourtyardBattle {
     if (blocked) {
       damage = Math.max(1, Math.round(damage * 0.4));
     }
+    enemy.lastHitAt = this.ms;
+    enemy.blocked = blocked;
     const lost = Math.min(enemy.hp, damage);
     enemy.hp = Math.max(0, enemy.hp - damage);
     const killed = enemy.hp === 0;
@@ -649,6 +674,7 @@ export class CourtyardBattle {
         const survivor = this.enemies.find(e => isTwin(e.kind));
         if (survivor) {
           survivor.warning = null;
+          survivor.partnerLostAt = this.ms;
           survivor.recovering = true;
           survivor.recovery = this.twinReadyAt = this.ms + 1000;
           this.twinTurn = survivor.kind;
@@ -667,6 +693,7 @@ export class CourtyardBattle {
     for (const enemy of this.enemies) {
       if (this.phase !== 'battle') break;
       enemy.walking = false;
+      enemy.retreating = false;
       const warning = enemy.warning;
       if (warning) {
         if (warning.move === 'push' && this.ms - warning.start <= 300) {
@@ -722,6 +749,7 @@ export class CourtyardBattle {
       const velocity = add(pursuit, repulsion, 1.28);
       const speed = isBoss(enemy.kind) ? 2.65 : enemy.kind === 'spear' ? 3.2 : this.enemies.length <= 3 ? 3.7 : 2.8;
       const next = this.slide(enemy.pos, add(enemy.pos, velocity, speed * STEP / 1000));
+      enemy.retreating = canRetreat;
       enemy.walking = length(delta(next, enemy.pos)) > 0.002;
       enemy.pos = next;
     }
@@ -776,6 +804,8 @@ export class CourtyardBattle {
     } else if (warning.move === 'sweep' && enemy.kind !== 'general') {
       if (!this.hasExit([warning], live)) return false;
     }
+    enemy.attackAt = this.ms;
+    enemy.disabledSides = 0;
     enemy.chainVolley = combo;
     enemy.warning = warning;
     return true;
@@ -786,12 +816,13 @@ export class CourtyardBattle {
     const side = perpendicular(direction);
     const reversed = enemy.kind === 'captain' && enemy.hp < enemy.maxHp / 2;
     const make = (sign: number, delay: number): Warning => ({
-      pos: add(enemy.pos, side, sign * VOLLEY_OFFSET), direction, reach: 10.4, move: 'volley',
+      pos: add(enemy.pos, side, sign * VOLLEY_OFFSET), direction, reach: 10.4, move: 'volley', side: sign > 0 ? 'L' : 'R',
       radius: ARROW_HALF_WIDTH, start: this.ms, impact: this.ms + delay, damage: 18, reverse: reversed,
     });
     const first = make(reversed ? -1 : 1, 1000);
     const second = make(reversed ? 1 : -1, 1450);
     if (!chained && !this.hasExit([first, second], live)) return false;
+    if (!chained) { enemy.attackAt = this.ms; enemy.disabledSides = 0; }
     enemy.warning = first;
     enemy.secondWarning = second;
     enemy.volleyNext = false;
@@ -818,6 +849,10 @@ export class CourtyardBattle {
   }
 
   private land(enemy: Enemy, warning: Warning) {
+    // Simulation is the only damage authority. Reject stale, early and duplicate
+    // animation callbacks, including the alternate short-banner F18 hand-off.
+    if (enemy.warning !== warning || this.ms < warning.impact || enemy.lastImpactAt === warning.impact) return;
+    enemy.lastImpactAt = warning.impact;
     if (this.ms >= this.invulnerableUntil) {
       if (this.rolling) {
         const window = this.orders.includes('perfect') ? 220 : 150;

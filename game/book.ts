@@ -12,7 +12,7 @@ import type { Row } from './standings.ts';
 const ink = '#182e2e', moss = '#435d56', paper = '#f4f0df', line = '#c7c8b7', light = '#e3e5d6';
 const middle = 180;
 const options: [keyof Preferences, string][] = [
-  ['left', '左手操作'], ['reduced', '减弱特效'], ['music', '音乐'], ['sound', '音效'], ['vibrate', '震动'],
+  ['left', '左手操作'], ['music', '音乐'], ['sound', '音效'], ['vibrate', '震动'], ['diagnostics', '性能面板'],
 ];
 type Action = Parameters<Journey['action']>[0];
 interface Item extends Box { key: Action; text: string; strong: boolean; disabled: boolean }
@@ -33,8 +33,9 @@ function controls(j: Journey): Item[] {
         '继续第 ' + r.battle.stage.number + ' 关', 365, true),
         ...pair(421, j.hasSave ? 'new' : 'collection', j.hasSave ? '新局' : '见闻', 'rank', '总榜'),
         ...(j.hasSave ? pair(477, 'collection', '见闻', 'settings', '设置') : [item('settings', '设置', 477)])];
-    case 'settings': return [...options.map(([key, text], i) =>
-      item(key, text + '　　　　' + (j.settings[key] ? '开' : '关'), 166 + i * 58, j.settings[key])), back];
+    case 'settings': return [item('quality', '水墨画质　' + (j.settings.inkOff ? '关墨' : j.settings.reduced
+      ? '低 · 减弱特效' : j.settings.medium ? '中' : '高') + '　›', 151, true), ...options.map(([key, text], i) =>
+      item(key, text + '　　　　' + (j.settings[key] ? '开' : '关'), 203 + i * 52, j.settings[key])), back];
     case 'confirm': return [item('confirm', '结算并开始新局', 402, true), item('back', '保留进度', 460)];
     case 'collection': case 'guide': return [back];
     case 'share': return [item('send', '分享给好友', 471, true, 34, 292, !j.host.share), back];
@@ -168,7 +169,7 @@ export class Book {
       center('结算后无法返回本局。', 326, 13, moss);
     } else if (j.screen === 'settings') {
       heading('设置');
-      center('左手操作会对调斩杀与暂歇', 480, 13, moss);
+      center('点按画质切换四档 · 旧设备自动减弱', 488, 13, moss);
     } else if (j.screen === 'collection') {
       heading('见闻');
       const tips: Record<string, string> = { 骨卒: '圆圈收拢时闪身', 枪卫: '双线箭齿，横向躲开', 骨将: '齿圈落下前撤出',

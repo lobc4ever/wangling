@@ -1,29 +1,19 @@
 import {
   _decorator, Camera, Canvas, Color, Component, EventKeyboard, EventTouch, Game, game,
-  Graphics, input, Input, instantiate, KeyCode, Label, Layers, Node, Rect, screen, sys, UITransform, Vec3, view,
-  Texture2D, Sprite, SpriteFrame, gfx, Material, Mesh, MeshRenderer, utils,
+  director, EffectAsset, input, Input, KeyCode, Layers, Node, Rect, screen, sys, UITransform, Vec3, view,
+  Texture2D, Sprite, SpriteFrame,
 } from 'cc';
 import { Book } from '../game/book.ts';
 import { Journey } from '../game/journey.ts';
 import { environment, localHost, wechatHost } from '../game/platform.ts';
 import { BOARD } from '../game/standings.ts';
-import type { CourtyardRun } from '../game/controls.ts';
 import { ELEVATION, HEIGHT, METRE, portrait, safePortrait, WIDTH } from '../game/field.ts';
-import type { Point } from '../game/field.ts';
-import type { Painting } from '../game/overlay.ts';
-import { modelWash, presentation, Wayfarer } from '../game/wayfarer.ts';
-import { trailingInk } from '../game/brush.ts';
-import { Wake,stamps } from '../game/wake.ts';
-import { InkParticles } from '../game/ink-particles.ts';
+import { ActorStage } from './ActorStage';
+import { CanvasPainting } from './CanvasPainting';
+import { PerfTelemetry } from './qa/PerfTelemetry';
+import { cocosTelemetryHost } from './qa/CocosTelemetryHost';
 import { groundArt, sheet } from '../game/terrain.ts';
 import { landscape } from '../game/scenery.ts';
-import { atlasMotion, castOnScreen } from '../game/pose.ts';
-import type { Pose } from '../game/pose.ts';
-import { isAtlasEnemy } from '../game/waves.ts';
-import type { ClassicEnemy, EnemyKind } from '../game/waves.ts';
-import { carve } from '../enemy-atlas/assets/Atlas/Actor.ts';
-import { InkRenderer } from '../enemy-atlas/assets/Atlas/AtlasView.ts';
-
 const { ccclass } = _decorator;
 const COLOR_CACHE = new Map<string, Color>();
 const toDegrees = 180 / Math.PI;
@@ -37,107 +27,7 @@ function color(hex: string) {
   return converted;
 }
 
-class GraphicsPainting implements Painting {
-  private labels: Label[] = [];
-  private index = 0;
-  private graphics: Graphics;
-
-  constructor(private readonly root: Node) {
-    const drawing = new Node('墨线');
-    drawing.layer = root.layer;
-    root.addChild(drawing);
-    this.graphics = drawing.addComponent(Graphics);
-  }
-
-  begin() {
-    this.index = 0;
-    this.graphics.clear();
-  }
-
-  end() {
-    for (let i = this.index; i < this.labels.length; i++) this.labels[i].node.active = false;
-  }
-
-  rect(box: Parameters<Painting['rect']>[0], fill: string, radius = 0) {
-    this.graphics.fillColor = color(fill);
-    const x = box.x - WIDTH / 2;
-    const y = HEIGHT / 2 - box.y - box.h;
-    if (radius) this.graphics.roundRect(x, y, box.w, box.h, radius);
-    else this.graphics.rect(x, y, box.w, box.h);
-    this.graphics.fill();
-  }
-
-  path(points: Parameters<Painting['path']>[0], stroke: string, width: number, close = false) {
-    if (points.length === 0) return;
-    this.graphics.strokeColor = color(stroke);
-    this.graphics.lineWidth = width;
-    this.graphics.moveTo(points[0].x - WIDTH / 2, HEIGHT / 2 - points[0].y);
-    for (let i = 1; i < points.length; i++) {
-      this.graphics.lineTo(points[i].x - WIDTH / 2, HEIGHT / 2 - points[i].y);
-    }
-    if (close) this.graphics.close();
-    this.graphics.stroke();
-  }
-
-  polygon(points: Parameters<Painting['path']>[0], fill: string) {
-    const g = this.graphics;
-    g.fillColor = color(fill);
-    g.moveTo(points[0].x - WIDTH / 2, HEIGHT / 2 - points[0].y);
-    for (let i = 1; i < points.length; i++) g.lineTo(points[i].x - WIDTH / 2, HEIGHT / 2 - points[i].y);
-    g.close();
-    g.fill();
-  }
-
-  text(value: string, x: number, y: number, size: number, ink: string, align = 'left') {
-    let label = this.labels[this.index++];
-    if (!label) {
-      const field = new Node('文字');
-      field.layer = Layers.Enum.UI_2D;
-      this.root.addChild(field);
-      label = field.addComponent(Label);
-      label.useSystemFont = true;
-      label.fontFamily = 'sans-serif';
-      label.cacheMode = Label.CacheMode.CHAR;
-      this.labels.push(label);
-    }
-    label.string = value;
-    label.color = color(ink);
-    label.fontSize = size;
-    label.lineHeight = size + 2;
-    label.node.getComponent(UITransform)!.setAnchorPoint(align === 'center' ? 0.5 : align === 'right' ? 1 : 0, 0.5);
-    label.node.setPosition(x - WIDTH / 2, HEIGHT / 2 - y);
-    label.node.active = true;
-  }
-}
-
-// Dedicated passes ensure that even tall foreground branches never occlude a live actor.
 const WASH = 1 << 12;
-function rig(node: Node, size = 1) {
-  const bone = (key: string) => node.getChildByName(key);
-  const arm = bone('RightArm');
-  const carried = bone('Rust') ?? bone('Standard') ?? bone('MoonEdge');
-  if (arm && carried) {
-    const offset = Vec3.subtract(new Vec3(), carried.position, arm.position);
-    carried.setParent(arm);
-    carried.setPosition(offset);
-  }
-  return { node, arm, right: bone('RightLeg'), left: bone('LeftLeg'), off: bone('LeftArm'),
-    cloth: bone('Cape'), size: node.scale.x * size };
-}
-
-function pose(parts: ReturnType<typeof rig>, pos: Point, facing: Point, m: Pose) {
-  const { node, size } = parts;
-  const scale = size * m.scale;
-  node.setScale(scale, scale, scale);
-  node.setPosition(pos.x, m.lift, pos.z);
-  node.setRotationFromEuler(m.tilt * toDegrees, (Math.atan2(facing.x, facing.z) + m.twist) * toDegrees, m.lean * toDegrees);
-  parts.right?.setRotationFromEuler(-m.leg * toDegrees, -m.twist * 27, 0);
-  parts.left?.setRotationFromEuler(m.leg * toDegrees, -m.twist * 27, 0);
-  parts.arm?.setRotationFromEuler(m.arm * toDegrees, m.yaw * toDegrees, -m.lean * toDegrees);
-  parts.off?.setRotationFromEuler(m.left * toDegrees, -m.yaw * 24, m.lean * 32);
-  parts.cloth?.setRotationFromEuler(-m.cloth * 18, (m.cloth - m.twist * 0.48) * toDegrees, m.lean * 25);
-}
-
 @ccclass('CourtyardEntry')
 export class CourtyardEntry extends Component {
   private api = environment();
@@ -154,47 +44,50 @@ export class CourtyardEntry extends Component {
   private boardFrame?: SpriteFrame;
   private refresh = 0;
   private network = (event: { isConnected: boolean }) => { if (event.isConnected) this.journey.online(); };
-  private hero = new Wayfarer();
-  private wake=new Wake();
-  private band?:Mesh;
-  private stroke!:MeshRenderer;
-  private shade=new Material();
-  private ribbon() {
-    const w=this.wake;
-    w.update(this.run);
-    this.stroke.node.active=w.indices.length>0;
-    if(!this.stroke.node.active)return;
-    const geometry={positions:w.positions,colors:w.colors,indices16:w.indices,minPos:w.minPos,maxPos:w.maxPos};
-    if(!this.band){
-      this.band=utils.MeshUtils.createDynamicMesh(0,geometry,undefined,{
-        maxSubMeshes:1,maxSubMeshVertices:w.positions.length/3,maxSubMeshIndices:w.indices16.length
-      });
-      this.stroke.mesh=this.band;
-    }
-    this.band.updateSubMesh(0,geometry);
-    this.stroke.onGeometryChanged();
-  }
-  private particles = new InkParticles();
-  private figure!: InkRenderer;
-  private bloom!: InkRenderer;
+  @_decorator.property(EffectAsset) ink: EffectAsset | null = null;
+  private stage!: ActorStage;
+  private loading=false;
+  private failed=false;
+  private lowDevice=false;
+  private memoryPressure=false;
+  private diagnostics=false;
+  private hiddenHall=true;
+  private lastBattle?: typeof this.run.battle;
+  private wasDown=false;
+  private rolling=false;
+  private panelAt=0;
+  private lastSceneTime=-1;
+  private stats!: ReturnType<typeof cocosTelemetryHost>;
+  readonly launchAt=performance.now();
+  telemetry!: PerfTelemetry;
+  private memoryWarning=()=>{
+    this.memoryPressure=true;
+    if(!this.loading) this.stage.trim();
+    this.api?.triggerGC?.();
+  };
+  private benchmark=({benchmarkLevel}:{benchmarkLevel:number})=>{
+    if (!this.api) return;
+    const ios=this.api.getDeviceInfo?.().platform==='ios';
+    this.lowDevice=benchmarkLevel>0 && benchmarkLevel<=(ios?29:22);
+    const fps=this.lowDevice ? 30 : 60;
+    game.frameRate=fps;
+    this.api.setPreferredFramesPerSecond?.(fps);
+    director.root!.pipeline.shadingScale=Math.min(1,(this.lowDevice?1.5:2)/screen.devicePixelRatio);
+  };
   private washCamera!: Camera;
   private washNode!: Node;
-  private wash!: GraphicsPainting;
+  private wash!: CanvasPainting;
   private terrain!: Node;
   private paper?: Texture2D;
   private groundFrame?: SpriteFrame;
   private model = '';
-  private templates!: Record<ClassicEnemy, Node>;
   private actors!: Node;
   private hudNode!: Node;
   private displayNode!: Node;
   private barsNode!: Node;
   private battleCamera!: Camera;
   private displayCamera!: Camera;
-  private paint!: GraphicsPainting;
-  private units = new Map<number, CreatorUnit>();
-  private pool = new Map<EnemyKind, CreatorUnit[]>();
-  private previous: CourtyardRun['battle'] | null = null;
+  private paint!: CanvasPainting;
   private previousWidth = 0;
   private previousHeight = 0;
   private viewport = portrait(WIDTH, HEIGHT);
@@ -202,23 +95,8 @@ export class CourtyardEntry extends Component {
 
   onLoad() {
     const scene = this.node.scene!;
-    const soldier = scene.getChildByName('Skull');
-    const spear = scene.getChildByName('Sentinel');
-    const general = scene.getChildByName('Marshal');
     const camera = this.getComponent(Camera);
-    if (!soldier || !spear || !general || !camera) throw new Error('请重新组装首卷工程。');
-    const player = new Node('行者');
-    scene.addChild(player);
-    const streak=new Node('行墨');
-    player.addChild(streak);
-    this.stroke=streak.addComponent(MeshRenderer);
-    this.shade.initialize({effectName:'builtin-unlit',defines:{USE_VERTEX_COLOR:true},
-      states:{rasterizerState:{cullMode:gfx.CullMode.NONE},depthStencilState:{depthWrite:false},
-        blendState:{targets:[{blend:true,blendSrc:gfx.BlendFactor.SRC_ALPHA,blendDst:gfx.BlendFactor.ONE_MINUS_SRC_ALPHA}]}}});
-    this.stroke.setSharedMaterial(this.shade,0);
-    this.figure = new InkRenderer(player);
-    this.bloom = new InkRenderer(player,true);
-    this.templates = { soldier, spear, general };
+    if (!camera || !this.ink) throw Error('缺少主镜头或水墨材质');
     this.battleCamera = camera;
     camera.projection = Camera.ProjectionType.ORTHO;
     camera.orthoHeight = HEIGHT / (2 * METRE);
@@ -250,11 +128,8 @@ export class CourtyardEntry extends Component {
     this.terrain = new Node('地貌');
     this.terrain.layer = WASH;
     this.terrain.parent = slope;
-    this.wash = new GraphicsPainting(this.washNode);
-    for (const child of scene.children) {
-      if (/^(?:Skull|Sentinel|Marshal)(?:_\d+)?$/.test(child.name)) child.active = false;
-    }
-    this.actors = new Node('骨卒队列');
+    this.wash = new CanvasPainting(this.washNode,1);
+    this.actors = new Node('战斗角色');
     scene.addChild(this.actors);
 
     this.barsNode = new Node('竖屏留边');
@@ -284,7 +159,14 @@ export class CourtyardEntry extends Component {
     canvas.cameraComponent = this.displayCamera;
     scene.addChild(this.hudNode);
     this.hudNode.setPosition(0, 0, 0);
-    this.paint = new GraphicsPainting(this.hudNode);
+    this.paint = new CanvasPainting(this.hudNode, this.api ? 1 : 2);
+    this.stats=cocosTelemetryHost(this.hudNode);
+    this.telemetry=new PerfTelemetry(this.stats);
+    this.stage=new ActorStage(this.actors,camera,this.ink,this.telemetry);
+    try {
+      this.benchmark({benchmarkLevel:this.api?.getDeviceInfo?.().benchmarkLevel ?? 0});
+      this.api?.getDeviceBenchmarkInfo?.({success:this.benchmark});
+    } catch { /* Unknown device tier, retain WebGL capability fallback. */ }
     this.resize();
   }
 
@@ -296,6 +178,7 @@ export class CourtyardEntry extends Component {
     input.on(Input.EventType.KEY_DOWN, this.keyDown, this);
     game.on(Game.EVENT_HIDE, this.hide, this);
     game.on(Game.EVENT_SHOW, this.show, this);
+    this.api?.onMemoryWarning?.(this.memoryWarning);
     this.api?.onNetworkStatusChange?.(this.network);
     this.show();
   }
@@ -308,18 +191,18 @@ export class CourtyardEntry extends Component {
     input.off(Input.EventType.KEY_DOWN, this.keyDown, this);
     game.off(Game.EVENT_HIDE, this.hide, this);
     game.off(Game.EVENT_SHOW, this.show, this);
+    this.api?.offMemoryWarning?.(this.memoryWarning);
     this.api?.offNetworkStatusChange?.(this.network);
     this.hide();
   }
 
   onDestroy() {
-    for (const unit of this.units.values()) unit.ink?.dispose();
-    for (const units of this.pool.values()) for (const unit of units) unit.ink?.dispose();
+    this.telemetry?.disable();
+    this.stage?.dispose();
+    this.wash?.destroy();
+    this.paint?.destroy();
     this.paper?.destroy();
     this.groundFrame?.destroy();
-    this.stroke?.node.destroy();this.band?.destroy();this.shade.destroy();
-    this.figure?.dispose();
-    this.bloom?.dispose();
     this.journey.dispose();
     this.boardFrame?.destroy();
     this.texture?.destroy();
@@ -328,14 +211,78 @@ export class CourtyardEntry extends Component {
     }
   }
 
+  private loadingPage() {
+    const p=this.paint;
+    p.begin();
+    p.rect({x:0,y:0,w:WIDTH,h:HEIGHT},'#162d2d');
+    p.text('雁 津 关',180,267,28,'#f4f0df','center');
+    p.rect({x:151,y:302,w:58,h:2},'#c59968');
+    p.text(this.failed?'载入中断 · 点按重试':'展卷中　·　'+this.run.battle.stage.name,180,339,15,'#e0d5b0','center');
+    p.end();
+  }
+  private async prepare(hall:boolean) {
+    this.loading=true;
+    this.loadingPage();
+    try {
+      this.cameraPose();
+      this.drawTerrain();
+      await this.stage.prepare(this.run.battle,hall);
+      this.api?.triggerGC?.();
+      this.lastSceneTime=-1;
+      this.telemetry.markFirstScreen();
+    } catch(error) {
+      if(this.isValid) {
+        console.error('关卡载入失败',error);
+        this.failed=true;
+        this.loadingPage();
+      }
+    } finally { this.loading=false; }
+  }
   update(dt: number) {
     this.resize();
-    this.journey.update(dt * 1000);
+    if(this.loading || this.failed) return;
+    if(this.journey.settings.diagnostics!==this.diagnostics) {
+      this.diagnostics=!this.diagnostics;
+      if(this.diagnostics) this.telemetry.enable(this.launchAt);
+      else this.telemetry.disable();
+      this.panelAt=0;
+    }
+    const b=this.run.battle;
+    if(this.journey.screen==='hall') this.hiddenHall=true;
+    else if(this.journey.screen==='play') this.hiddenHall=false;
+    if (!this.stage.matches(b,this.hiddenHall)) {
+      void this.prepare(this.hiddenHall);
+      return;
+    }
+    if (this.lastBattle!==b || (this.wasDown && !this.run.down)) {
+      this.lastBattle=b;
+      this.lastSceneTime=-1;
+      this.stage.reset();
+    }
+    this.wasDown=this.run.down;
+    this.journey.update(dt*1000);
+    if(b!==this.run.battle) return;
+    const flash=b.rollStart!==undefined;
+    if(flash!==this.rolling) {
+      if(flash) this.telemetry.markFlashStart();
+      else this.telemetry.markFlashEnd();
+      this.rolling=flash;
+    }
+    this.stage.vfx.setQuality(this.run.ink==='mid'?'medium':this.run.ink,
+      this.run.reducedEffects || this.lowDevice || this.memoryPressure);
     this.render();
     this.drawBoard(dt);
+    if(this.diagnostics && performance.now()>=this.panelAt) {
+      const c=this.stats.counters!();
+      this.stats.panel?.(this.stats.webgl!()+' · '+this.stage.vfx.quality+' · '+Math.round(1/Math.max(dt,.001))+
+        ' FPS · Draw '+c.drawCalls+' · '+b.enemies.length+' 敌');
+      this.panelAt=performance.now()+500;
+    }
   }
-
-  private hide() { this.book.background(); }
+  lateUpdate() {
+    if(!this.loading && !this.failed && this.lastBattle===this.run.battle) this.stage.late();
+  }
+  private hide() { this.telemetry?.markHidden(); this.book.background(); }
   private show() { this.previousWidth = 0; this.journey.foreground(); }
 
   private drawBoard(dt: number) {
@@ -406,12 +353,17 @@ export class CourtyardEntry extends Component {
     return { x: (location.x - left) / scale, y: (this.previousHeight - location.y - top) / scale };
   }
 
-  private touchStart(event: EventTouch) { this.book.press(event.getID() ?? 0, this.coordinates(event)); }
+  private touchStart(event: EventTouch) {
+    if(this.loading) return;
+    if(this.failed) { this.failed=false; return; }
+    this.book.press(event.getID() ?? 0, this.coordinates(event)); }
   private touchMove(event: EventTouch) { this.book.drag(event.getID() ?? 0, this.coordinates(event)); }
   private touchEnd(event: EventTouch) { this.book.release(event.getID() ?? 0, this.coordinates(event)); }
   private touchCancel(event: EventTouch) { this.book.cancel(event.getID() ?? 0); }
 
   private keyDown(event: EventKeyboard) {
+    if(this.loading) return;
+    if(this.failed) { this.failed=false; return; }
     switch (event.keyCode) {
       case KeyCode.ENTER: this.book.key('primary'); break;
       case KeyCode.DIGIT_1: this.book.key('pick1'); break;
@@ -464,19 +416,30 @@ export class CourtyardEntry extends Component {
     this.terrain.setRotationFromEuler(0,0,-camera.yaw*toDegrees);
   }
 
-  private render() {
-    const b = this.run.battle;
+  private cameraPose() {
     const { back, focus } = this.run.camera;
     this.node.setPosition(focus.x + back.x * Math.cos(ELEVATION) * 38,
       Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
     this.aim.set(focus.x, 0, focus.z);
     this.node.lookAt(this.aim);
-    const view=presentation(b.player,this.run.camera.yaw);
-    const body=view.parts(this.hero.sample(b,this.run.swipe,this.run.camera.yaw));
-    const front=view.front(body);
-    this.figure.show(front);
-    this.bloom.show(this.run.reducedEffects||this.run.ink!=='high'?[]:modelWash(front));
+  }
+
+  private render() {
+    const b=this.run.battle;
+    this.cameraPose();
+    this.stage.update(b,this.hiddenHall);
     this.drawTerrain();
+    if(this.lastSceneTime<0 || b.ms-this.lastSceneTime>=50 || b.ms<this.lastSceneTime) {
+      this.lastSceneTime=b.ms;
+      this.drawScenery();
+    }
+    this.paint.begin();
+    this.book.paint(this.paint);
+    this.paint.end();
+  }
+
+  private drawScenery() {
+    const b=this.run.battle;
     this.wash.begin();
     if (!this.terrain.active) {
       const slab = (b: typeof this.run.battle.stage.bounds, ink:string) => {
@@ -487,63 +450,6 @@ export class CourtyardEntry extends Component {
       for (const obstacle of b.stage.obstacles) slab(obstacle,'#43382b');
     }
     landscape(this.wash, this.run);
-    stamps(this.wash,this.run);
-    this.ribbon();
-    this.particles.update(this.run,body,this.hero.history[0]);
-    this.particles.paint(this.wash,this.run.camera);
-    trailingInk(this.wash, this.run, this.hero.history);
     this.wash.end();
-
-    const cast = castOnScreen(b, this.run.reducedEffects);
-    const visible = new Set(cast.map(item => item.enemy.id));
-    for (const [id, unit] of this.units) {
-      if (b !== this.previous || !visible.has(id)) {
-        unit.node.active = false;
-        const pool = this.pool.get(unit.kind) ?? [];
-        pool.push(unit);
-        this.pool.set(unit.kind, pool);
-        this.units.delete(id);
-      }
-    }
-    this.previous = b;
-
-    for (const {enemy: e, pos, pose: stance} of cast) {
-      let unit = this.units.get(e.id);
-      if (!unit) {
-        unit = this.pool.get(e.kind)?.pop() ?? this.createUnit(e.kind);
-        unit.node.active = true;
-        this.units.set(e.id, unit);
-      }
-      if (unit.ink && unit.actor) {
-        const { scale, lean } = stance;
-        unit.node.setScale(scale, scale, scale);
-        unit.node.setPosition(pos.x, 0, pos.z);
-        unit.node.setRotationFromEuler(e.hp ? 0 : stance.tilt * toDegrees, Math.atan2(e.facing.x, e.facing.z) * toDegrees, lean * toDegrees);
-        unit.ink.show(unit.actor.sample(atlasMotion(e, unit.actor.role, b.ms)));
-      } else pose(unit.rig!, pos, e.facing, stance);
-    }
-
-    this.paint.begin();
-    this.book.paint(this.paint, body);
-    this.paint.end();
   }
-
-  private createUnit(kind: EnemyKind): CreatorUnit {
-    if (isAtlasEnemy(kind)) {
-      const node = new Node(kind);
-      this.actors.addChild(node);
-      return { node, kind, ink: new InkRenderer(node), actor: carve(kind) };
-    }
-    const node = instantiate(this.templates[kind]);
-    this.actors.addChild(node);
-    return { node, kind, rig: rig(node, kind === 'soldier' ? 1.09 : 1) };
-  }
-}
-
-interface CreatorUnit {
-  node: Node;
-  kind: EnemyKind;
-  rig?: ReturnType<typeof rig>;
-  ink?: InkRenderer;
-  actor?: ReturnType<typeof carve>;
 }

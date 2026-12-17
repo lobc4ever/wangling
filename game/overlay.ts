@@ -15,6 +15,7 @@ import type { Part } from '../enemy-atlas/assets/Atlas/Ink.ts';
 import { soldierRing, warningCover } from './warning-rings.ts';
 
 export interface Painting {
+  readonly worldVfx?: boolean;
   polygon?(points: ScreenPoint[], color: string): void;
   rect(box: Box, color: string, radius?: number): void;
   path(points: ScreenPoint[], color: string, width: number, close?: boolean): void;
@@ -197,6 +198,7 @@ function warning(p: Painting, run: CourtyardRun, enemy: Enemy, tell: Warning,
       : enemy.kind === 'spear' ? '突进' : '横扫';
     edgeCue(p, pt, ENEMIES[enemy.kind].name + label);
   }
+  if (p.worldVfx) return;
   const outlined = (points: ScreenPoint[], closed = false, heavy = 6) => {
     p.path(points, '#0d181cff', heavy + 1, closed);
     p.path(points, progress > 0.78 ? '#ffe5a6' : '#fffff4', Math.max(1.5, heavy * 0.46), closed);
@@ -264,10 +266,10 @@ function field(p: Painting, run: CourtyardRun, hero: Part[]) {
     }
   }
 
-  for (const e of battle.effects) if ((!run.reducedEffects && run.ink!=='off') || e.kind === 'auto' || e.kind === 'crescent' || e.kind === 'hit' || e.kind === 'dodge') effect(p, run, e);
+  for (const e of battle.effects) if (!(p.worldVfx && (e.kind === 'auto' || e.kind === 'crescent')) && ((!run.reducedEffects && run.ink!=='off') || e.kind === 'auto' || e.kind === 'crescent' || e.kind === 'hit' || e.kind === 'dodge')) effect(p, run, e);
   for (const e of battle.effects) impact(p,run,e);
   for (const enemy of battle.enemies) {
-    if (isTwin(enemy.kind) && enemy.warning) {
+    if (!p.worldVfx && isTwin(enemy.kind) && enemy.warning) {
       const foot = run.camera.project(enemy.pos);
       p.path([{ x: foot.x - 11, y: foot.y + 4 }, { x: foot.x + 11, y: foot.y + 4 }], INK, 6);
       p.path([{ x: foot.x - 8, y: foot.y + 4 }, { x: foot.x + 8, y: foot.y + 4 }], WHITE, 1.5);
@@ -333,7 +335,7 @@ function field(p: Painting, run: CourtyardRun, hero: Part[]) {
   const rings: {enemy: Enemy; tell: Warning}[] = [];
   for (const enemy of battle.enemies) {
     for (const tell of warningsFor(enemy)) {
-      if (enemy.kind === 'soldier') rings.push({enemy,tell});
+      if (!p.worldVfx && enemy.kind === 'soldier') rings.push({enemy,tell});
       else warning(p,run,enemy,tell,[]);
     }
   }

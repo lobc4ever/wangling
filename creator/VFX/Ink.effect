@@ -1,0 +1,225 @@
+CCEffect %{
+  techniques:
+  - name: ink
+    passes:
+    - vert: ink-vertex:vert
+      frag: ink-fragment:frag
+      rasterizerState: &sides { cullMode: none }
+      depthStencilState: &depth { depthTest: true, depthWrite: false, depthFunc: less_equal }
+      blendState: &over
+        targets:
+        - { blend: true, blendSrc: src_alpha, blendDst: one_minus_src_alpha, blendSrcAlpha: one, blendDstAlpha: one_minus_src_alpha }
+  - name: gather
+    passes:
+    - vert: gather-vertex:vert
+      frag: gather-fragment:frag
+      rasterizerState: *sides
+      depthStencilState: { depthTest: false, depthWrite: false }
+      blendState:
+        targets:
+        - { blend: true, blendSrc: one, blendDst: one, blendSrcAlpha: one, blendDstAlpha: one }
+  - name: water
+    passes:
+    - vert: water-vertex:vert
+      frag: water-fragment:frag
+      rasterizerState: *sides
+      depthStencilState: *depth
+      blendState: *over
+      properties:
+        fieldMap: { value: black }
+        fieldInfo: { value: [0.002604167, 0.002604167, 0.01823, 1] }
+  - name: dye
+    passes:
+    - vert: water-vertex:vert
+      frag: dye-fragment:frag
+      rasterizerState: *sides
+      depthStencilState: *depth
+      blendState: *over
+}%
+
+CCProgram ink-vertex %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+  in vec3 a_position;
+  in vec3 a_normal;
+  in vec2 a_texCoord;
+  in vec4 a_color;
+  out mediump vec3 v_code;
+  out mediump vec2 v_uv;
+  out mediump vec4 v_rgba;
+  vec4 vert () {
+    v_code = a_normal;
+    v_uv = a_texCoord;
+    v_rgba = a_color;
+    vec4 p = cc_matViewProj * vec4(a_position,1.0);
+    // Warning lines and ground decorations use the far plane of the battle
+    // camera. Keep x,y,w unchanged so hit geometry is never inset or nudged.
+    if (a_normal.x == 1.0 || a_normal.x == 5.0) p.z = p.w;
+    return p;
+  }
+}%
+
+CCProgram ink-fragment %{
+  precision mediump float;
+  in mediump vec3 v_code;
+  in mediump vec2 v_uv;
+  in mediump vec4 v_rgba;
+  float grain(vec2 p) {
+    vec3 h = fract(vec3(p.xyx)*vec3(0.1031,0.11369,0.13787));
+    h += dot(h,h.yzx+13.31);
+    return fract((h.x+h.y)*h.z);
+  }
+  float valueNoise(vec2 p) {
+    vec2 f=fract(p),i=floor(p);
+    f=f*f*(3.0-2.0*f);
+    return mix(mix(grain(i),grain(i+vec2(1.,0.)),f.x),
+               mix(grain(i+vec2(0.,1.)),grain(i+vec2(1.,1.)),f.x),f.y);
+  }
+  vec4 frag () {
+    float kind=v_code.x;
+    vec4 outInk=v_rgba;
+    if(kind>0.5 && kind<1.5) {
+      float mode=v_code.z, t=v_code.y;
+      float edge=abs(v_uv.y);
+      float dash=mode>0.5 && mode<1.5 ? step(0.5,fract(10.*v_uv.x)) : 0.;
+      float line=1.-smoothstep(.34-.13*dash,.52-.14*dash,edge);
+      vec3 light=v_rgba.rgb;
+      if (mode<1.5 && v_uv.x<t) light=mix(vec3(1.,.745,.296),vec3(1.,.54,.127),step(.78,t));
+      if (mode>1.5 && mode<2.5) {
+        // Continuous dark outline keeps the entire attack visible between ticks.
+        line*=1.-smoothstep(.29+.67*t,.37+.63*t,fract(v_uv.x));
+      }
+      light=mix(light,vec3(.94,.345,.12),.83*dash);
+      outInk=vec4(mix(vec3(.039,.082,.10),light,line),1.-smoothstep(.82,1.,edge));
+    } else if(kind>1.5 && kind<2.5) {
+      // Fibre noise is attached to arc length, so it cannot swim on camera turns.
+      float u=v_uv.x, w=v_uv.y, seed=v_code.y;
+      float curl=w+.043*sin(18.*u+seed)+.021*sin(41.*u+6.*w);
+      float tooth=valueNoise(vec2(u*9.+seed,64.*curl));
+      float pulp=valueNoise(vec2(u*38.,curl*94.+seed));
+      float comb=valueNoise(vec2(3.9*u+seed,26.*curl));
+      float wet=clamp(.32+.78*comb+.36*tooth-.34*pulp-.47*abs(w)-.16*u,0.,1.);
+      float paper=smoothstep(.71,.96,tooth+.28*comb+.12*pulp)*(0.15+.85*smoothstep(.26,.81,u+.55*abs(w)));
+      float glint=1.-smoothstep(.011,.042,abs(curl-.533-.028*comb));
+      vec3 pitch=mix(vec3(.186,.265,.294),vec3(.021,.046,.071),smoothstep(.09,.69,wet));
+      outInk.rgb=mix(pitch,vec3(.984,.972,.915),max(glint*.88,paper*.64));
+      outInk.a*=smoothstep(.0,.24,wet+.08)*(1.-smoothstep(.68,1.,abs(w)+.16*pulp-.08*tooth))*(1.-.8*paper);
+    } else if(kind>2.5 && kind<3.5) {
+      float r=max(0.,1.-dot(v_uv,v_uv)),age=v_code.y,seed=v_code.z;
+      vec2 p=v_uv;
+      float twist=r*r*(age-.22)*2.32*sin(seed+1.47*p.y);
+      p=mat2(cos(twist),sin(twist),-sin(twist),cos(twist))*p;
+      p+=r*.115*vec2(sin(5.5*p.y+seed+age*4.),cos(4.6*p.x-seed-3.*age));
+      float fog=.63*valueNoise(3.*p+seed)+.26*valueNoise(7.*p-seed)+.11*valueNoise(15.*p);
+      outInk.a*=r*r*smoothstep(.17,.87,fog)*(.45+.89*fog);
+    } else if(kind>3.5 && kind<4.5) {
+      float r=dot(v_uv,v_uv);
+      float glint=1.-smoothstep(.0,.25,length(v_uv-vec2(-.27,.31)));
+      outInk.rgb=mix(outInk.rgb,vec3(.92,.97,.97),glint);
+      outInk.a*=1.-smoothstep(.43,1.,r);
+    }
+    return outInk;
+  }
+}%
+
+CCProgram gather-vertex %{
+  precision highp float;
+  in vec3 a_normal;
+  in vec2 a_texCoord;
+  in vec4 a_color;
+  out mediump vec2 v_uv;
+  out mediump vec4 v_ink;
+  vec4 vert () {
+    v_uv=a_texCoord;
+    v_ink=vec4(1.,a_color.gba)*a_color.r*smoothstep(.001,.027,a_normal.z);
+    return vec4(a_normal.xy*2.-1.,0.,1.);
+  }
+}%
+
+CCProgram gather-fragment %{
+  precision mediump float;
+  in mediump vec2 v_uv;
+  in mediump vec4 v_ink;
+  vec4 frag () {
+    float w=max(0.,1.-dot(v_uv,v_uv));
+    return v_ink*(w*w*w);
+  }
+}%
+
+CCProgram water-vertex %{
+  precision highp float;
+  #include <builtin/uniforms/cc-global>
+  in vec3 a_position;
+  in vec3 a_normal;
+  in vec2 a_texCoord;
+  in vec4 a_color;
+  out mediump vec2 v_uv;
+  out mediump vec4 v_ink;
+  out mediump vec3 v_field;
+  vec4 vert () {
+    v_uv=a_texCoord;
+    v_ink=a_color;
+    v_field=a_normal;
+    return cc_matViewProj * vec4(a_position,1.);
+  }
+}%
+
+CCProgram water-fragment %{
+  precision mediump float;
+  in mediump vec2 v_uv;
+  in mediump vec4 v_ink;
+  in mediump vec3 v_field;
+  uniform sampler2D fieldMap;
+  uniform Field {
+    vec4 fieldInfo;
+  };
+  float band(float x,float w) { float q=x/w; return exp(-q*q); }
+  float volume(vec2 at) { return texture(fieldMap,at).r; }
+  vec4 frag () {
+    float kernel=max(0.,1.-dot(v_uv,v_uv));
+    float weight=kernel*kernel*kernel*v_ink.r*smoothstep(.001,.027,v_field.z);
+    if(weight<.00045) discard;
+    vec2 at=v_field.xy;
+    vec4 k=texture(fieldMap,at);
+    float h=max(k.r,weight);
+    float c=k.g/h, t=k.a/h, fleck=k.b/h;
+    vec2 dx=vec2(fieldInfo.x,0.),dy=vec2(0.,fieldInfo.y);
+    vec2 n=vec2(volume(at+dx)-volume(at-dx),volume(at+dy)-volume(at-dy))/fieldInfo.z;
+    float slope=length(n);
+    float facing=dot(n,vec2(.36,-.933))/(slope+.001);
+    float thick=smoothstep(.13,.82,h);
+    float rim=band(h-.073,.034);
+    float inner=band(h-.187,.055);
+    float spec=smoothstep(.23,.91,facing)*smoothstep(.6,5.,slope);
+    float curl=sin(14.*c+8.*t+2.*sin(h*3.));
+    float veil=(.42+.58*curl)*band(c-.40,.18);
+    float vein=band(c+.06*sin(12.*t)-.52,.049);
+    float dye=smoothstep(.19,.74,c-.075*curl);
+    float grit=sin(27.*c+13.*t+4.*curl+2.*sin(5.*h));
+    float lace=band(sin(24.*c+9.*t+3.*sin(4.*h))+.4,.32);
+    float dark=clamp(.21+.68*dye+.03*rim-.23*inner+.17*thick+.26*vein-.39*veil+.127*grit,0.,1.);
+    vec3 wash=mix(vec3(.45,.61,.66),vec3(.019,.037,.051),dark);
+    float shine=band(c+.05*sin(13.*t)-.62,.028)*thick;
+    float light=clamp(.92*spec*inner+.72*fleck*band(h-.33,.18)+.25*spec*rim+.39*shine+.16*lace*thick,0.,1.);
+    vec3 col=mix(wash,vec3(.992,.993,.969),light);
+    float alpha=smoothstep(.008,.105,h)*(.12+.48*dye+.21*thick+.13*rim+.14*light+.22*vein-.24*veil+.063*grit);
+    // Resolve on the original particles rather than a full-screen plane: real
+    // opaque depth still clips the rear layer. Divide optical depth by mass.
+    return vec4(col,1.-pow(max(.077,1.-alpha),min(1.,weight/h)));
+  }
+}%
+
+CCProgram dye-fragment %{
+  precision mediump float;
+  in mediump vec2 v_uv;
+  in mediump vec4 v_ink;
+  in mediump vec3 v_field;
+  vec4 frag () {
+    float w=max(0.,1.-dot(v_uv,v_uv));
+    float lip=1.-smoothstep(.0,.105,abs(w-.41));
+    float glint=smoothstep(.5,.9,v_ink.b)*w+.46*lip*(.5+.5*v_uv.y);
+    vec3 tone=mix(vec3(.52,.66,.69),vec3(.031,.066,.085),min(1.,v_ink.g+.16*w));
+    float coverage=min(.86,v_ink.r*(w*w*1.74+.13*lip));
+    return vec4(mix(tone,vec3(.96,.98,.94),glint),coverage*smoothstep(.001,.027,v_field.z));
+  }
+}%

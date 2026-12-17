@@ -1,0 +1,20 @@
+{
+  "label": "v0.9.0-rc.2",
+  "sourceIssue": "MUT-219",
+  "sourceArtifact": "Yanjin-v0.9.0-rc.2-WeChat.zip",
+  "sourceSha256": "bf0181329118e0f111287f7bd7c1d28bf667a8e14caa54581089e475d3f08329",
+  "capturedAt": "2026-12-17",
+  "unit": "byte",
+  "measurement": "本地解包后按 game.json 的 subpackages[].root 逐目录累计文件字节数；__APP__ = 总字节 - 各分包字节，__FULL__ = 全部文件字节",
+  "note": "该基线为 touristappid 本地包实测值，未经过微信开发者工具/CI 官方编译，仅用于增量对比；官方口径请以后续 preview/upload 返回的 subPackageInfo 为准。",
+  "subPackageInfo": [
+    { "name": "assets/internal/",      "size": 686517 },
+    { "name": "cocos-js/assets/",      "size": 674638 },
+    { "name": "assets/main/native/1e/", "size": 1168277 },
+    { "name": "assets/main/native/45/", "size": 946287 },
+    { "name": "assets/main/native/93/", "size": 1441928 },
+    { "name": "assets/main/native/d8/", "size": 48603 },
+    { "name": "__APP__",               "size": 3476109 },
+    { "name": "__FULL__",              "size": 8442359 }
+  ]
+}

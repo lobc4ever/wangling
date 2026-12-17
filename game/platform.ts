@@ -16,6 +16,13 @@ type Callback = { success(): void; fail(): void };
 interface OpenContext { canvas: HTMLCanvasElement; postMessage(data: object): void }
 interface Network { isConnected: boolean }
 export interface Wechat {
+  onMemoryWarning?(callback: () => void): void;
+  offMemoryWarning?(callback: () => void): void;
+  triggerGC?(): void;
+  getDeviceBenchmarkInfo?(options: { success(info: { benchmarkLevel: number }): void }): void;
+  getDeviceInfo?(): { benchmarkLevel?: number; platform?: string };
+  loadSubpackage?(options: { name: string; success(): void; fail(error: unknown): void }): unknown;
+  setPreferredFramesPerSecond?(fps: number): void;
   getWindowInfo?(): { windowWidth: number; windowHeight: number;
     safeArea?: { left: number; right: number; top: number; bottom: number } };
   getMenuButtonBoundingClientRect?(): { bottom: number };
@@ -27,7 +34,7 @@ export interface Wechat {
   createRewardedVideoAd?(options: { adUnitId: string; multiton: true }): Ad;
   onNetworkStatusChange?(callback: (event: Network) => void): void;
   offNetworkStatusChange?(callback: (event: Network) => void): void;
-  shareAppMessage?(options: { title: string; imageUrl: string }): void;
+  shareAppMessage?(options: { title: string; imageUrl?: string }): void;
   createCanvas?(): HTMLCanvasElement & { toTempFilePathSync(options: object): string };
   createWebAudioContext?(): AudioContext;
   vibrateShort?(options: object): void;
@@ -164,20 +171,26 @@ export function wechatHost(api: Wechat, config = typeof GameGlobal === 'undefine
     };
   }
   if (api.shareAppMessage && api.createCanvas) host.share = text => {
-    const card = api.createCanvas!();
-    card.width = 600;
-    card.height = 480;
-    const pen = card.getContext('2d')!;
-    pen.fillStyle = '#f4f0df';
-    pen.fillRect(0, 0, 600, 480);
-    pen.textAlign = 'center';
-    pen.fillStyle = '#182e2e';
-    text.split(' · ').forEach((line, index) => {
-      pen.font = (index ? 28 : 54) + 'px sans-serif';
-      pen.fillText(line, 300, 145 + index * 69, 556);
-    });
-    const imageUrl = card.toTempFilePathSync({ x: 0, y: 0, width: 600, height: 480 });
-    if (!imageUrl) throw Error('分享图不可用');
+    let imageUrl = '';
+    try {
+      const card = api.createCanvas!();
+      card.width = 600;
+      card.height = 480;
+      const pen = card.getContext('2d')!;
+      pen.fillStyle = '#f4f0df';
+      pen.fillRect(0, 0, 600, 480);
+      pen.textAlign = 'center';
+      pen.fillStyle = '#182e2e';
+      text.split(' · ').forEach((line, index) => {
+        pen.font = (index ? 28 : 54) + 'px sans-serif';
+        pen.fillText(line, 300, 145 + index * 69, 556);
+      });
+      imageUrl = card.toTempFilePathSync({ x: 0, y: 0, width: 600, height: 480 });
+      if (!imageUrl) throw Error('分享图不可用');
+    } catch {
+      api.shareAppMessage!({ title: text });
+      return;
+    }
     api.shareAppMessage!({ title: text, imageUrl });
   };
   return host;

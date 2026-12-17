@@ -23,7 +23,7 @@ export interface Host {
   feedback?: (settings: Preferences, cue: Cue | 'play' | 'pause', broken?: boolean) => void;
 }
 export const SAVE_KEY = 'yanjin.journey.v1';
-const defaults = { left: false, reduced: false, music: false, sound: true, vibrate: true };
+const defaults = { left: false, reduced: false, medium: false, inkOff: false, diagnostics: false, music: false, sound: true, vibrate: true };
 export type Preferences = typeof defaults;
 type Screen = 'hall' | 'play' | 'confirm' | 'rank' | 'settings' | 'guide' | 'collection' | 'share';
 type Checkpoint = ReturnType<CourtyardRun['snapshot']>;
@@ -175,6 +175,7 @@ export class Journey {
   private applySettings() {
     this.run.leftHanded = this.settings.left;
     this.run.reducedEffects = this.settings.reduced;
+    this.run.ink = this.settings.inkOff ? 'off' : this.settings.medium ? 'mid' : 'high';
   }
 
   private cancelVideo() {
@@ -276,7 +277,7 @@ export class Journey {
     if (battle.ms - this.lastSave >= 2000) this.save();
   }
 
-  action(key: Button | 'new' | 'confirm' | 'settle' | 'video' | 'hall' | 'rank' | 'back' | 'settings' |
+  action(key: Button | 'quality' | 'new' | 'confirm' | 'settle' | 'video' | 'hall' | 'rank' | 'back' | 'settings' |
     'guide' | 'collection' | 'share' | 'send' | 'retry' | 'prev' | 'next' | keyof Preferences) {
     if (this.hidden) return;
     const run = this.run;
@@ -296,7 +297,15 @@ export class Journey {
       return;
     }
     if (this.screen === 'settings') {
-      if (Object.prototype.hasOwnProperty.call(defaults, key)) {
+      if (key === 'quality') {
+        const s = this.settings;
+        const next = s.inkOff ? 'high' : s.reduced ? 'off' : s.medium ? 'low' : 'medium';
+        s.inkOff = next === 'off';
+        s.reduced = next === 'low';
+        s.medium = next === 'medium';
+        this.applySettings();
+        this.save();
+      } else if (Object.prototype.hasOwnProperty.call(defaults, key)) {
         const option = key as keyof Preferences;
         this.settings[option] = !this.settings[option];
         this.applySettings();

@@ -1,0 +1,20 @@
+{
+  "name": "yanjin-wechat-release",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Yanjin WeChat mini-game preview / experience upload / official package-size report. No production publish path.",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "check-env": "node src/cli.js check-env",
+    "check-config": "node src/cli.js check-config",
+    "size-report": "node src/cli.js size-report",
+    "audit-local": "node src/cli.js audit-local",
+    "self-test": "node src/cli.js self-test"
+  },
+  "devDependencies": {
+    "miniprogram-ci": "^2.0.0"
+  }
+}

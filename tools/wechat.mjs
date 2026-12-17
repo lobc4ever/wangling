@@ -16,7 +16,8 @@ await build({
     lib: { entry: 'wechat/index.ts', formats: ['iife'], name: 'YanjinBoard', fileName: () => 'index.js' } },
 });
 if (pack) {
-  const settings = { all: process.env.YANJIN_ALL, revive: process.env.YANJIN_REVIVE, board: true };
+  const settings = { all: process.env.YANJIN_ALL, revive: process.env.YANJIN_REVIVE, board: true,
+    paired: process.argv.includes('--paired') || undefined };
   const prefix = 'GameGlobal.yanjin = ' + JSON.stringify(settings) + ';\n';
   if (process.env.YANJIN_APPID) {
     const project = JSON.parse(await readFile(file('project.config.json'), 'utf8'));

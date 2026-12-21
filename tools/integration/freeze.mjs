@@ -1,5 +1,56 @@
 import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
 import {checkResume} from './resume-check.mjs';
+
+// Playwright's normal page sessions force focus, even when another tab is
+// selected. Use noDefaults on an isolated Chrome's default context. Only read
+// the ephemeral loopback endpoint from the profile this test created.
+export async function openPlayer(chromium){
+  const executable=process.env.YJ_CHROME||join(process.env.ProgramFiles||'C:/Program Files','Google/Chrome/Application/chrome.exe');
+  const dir=await mkdtemp(join(tmpdir(),'yanjin-freeze-'));
+  const child=spawn(executable,['--user-data-dir='+dir,'--no-first-run','--no-default-browser-check',
+    '--headless=new','--remote-debugging-port=0','--window-size=360,640','about:blank'],{stdio:'ignore',windowsHide:true});
+  let browser,failed;
+  const exited=once(child,'exit').catch(error=>{failed=error;});
+  async function close(){
+    if(browser){
+      const session=await browser.newBrowserCDPSession().catch(()=>null);
+      await session?.send('Browser.close').catch(()=>{});
+      await browser.close().catch(()=>{});
+    }
+    await Promise.race([exited,wait(1500)]);
+    if(child.pid&&child.exitCode===null&&child.signalCode===null)child.kill();
+    await exited;
+    await rm(dir,{recursive:true,force:true,maxRetries:5,retryDelay:250});
+  }
+  try{
+    let endpoint;
+    for(let i=0;i<100&&!endpoint;i++){
+      if(failed)throw failed;
+      assert.equal(child.exitCode,null,'Test Chrome exited before startup');
+      const info=await readFile(join(dir,'DevToolsActivePort'),'utf8').catch(()=>'');
+      const [port,path]=info.trim().split(/\r?\n/);
+      if(/^\d+$/.test(port)&&/^\/devtools\/browser\/[0-9a-f-]+$/i.test(path))endpoint='ws://127.0.0.1:'+port+path;
+      else await wait(100);
+    }
+    assert.ok(endpoint,'Test Chrome did not announce its local endpoint');
+    browser=await chromium.connectOverCDP(endpoint,{noDefaults:true,timeout:10000});
+    const context=browser.contexts()[0],page=context.pages()[0]??await context.newPage();
+    const cdp=await context.newCDPSession(page);
+    await cdp.send('Emulation.setDeviceMetricsOverride',{width:360,height:640,deviceScaleFactor:1,mobile:true});
+    await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true});
+    const tap=async(x,y)=>{
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+      await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    };
+    return {browser,page,tap,close};
+  }catch(error){await close();throw error;}
+}
 
 // Exercise the Web player as built. Chromium owns visibility, freeze, resume
 // and Cocos dispatch. No synthetic game events or WeChat API stand-ins.
@@ -48,10 +99,15 @@ export async function run({page,output,capture}) {
         window.freezeRecord={events,browserEvents,state,get first(){return first;},clear(){subscriptions.forEach(f=>f());}};
       },fps);
       await page.waitForFunction(()=>entry.journey.playing&&window.lastAudio?.state==='running');
-      await cdp.send('Page.setWebLifecycleState',{state:'frozen'});
-      try { await page.waitForTimeout(3300); }
-      finally { await cdp.send('Page.setWebLifecycleState',{state:'active'}); }
-      await page.bringToFront();
+      const cover=await page.context().newPage();
+      try {
+        await cover.bringToFront();
+        await page.waitForFunction(()=>document.hidden&&entry.journey.hidden,null,{polling:50,timeout:5000});
+        await cdp.send('Page.setWebLifecycleState',{state:'frozen'});
+        try { await wait(3300); }
+        finally { await cdp.send('Page.setWebLifecycleState',{state:'active'}); }
+        await page.bringToFront();
+      } finally { await cover.close(); }
       await page.waitForFunction(()=>freezeRecord.first,null,{timeout:8000});
       await capture('return-'+fps);
       const sample=await page.evaluate(async()=>{
@@ -77,7 +133,8 @@ export async function run({page,output,capture}) {
       await output('freeze.json',results);
       console.log(fps,sample.verification);
       assert.equal(sample.meta.defaultFps,fps);
-      assert.ok(sample.browserEvents.some(e=>e.name==='freeze')&&sample.browserEvents.some(e=>e.name==='resume'));
+      assert.deepEqual(sample.browserEvents.map(e=>[e.name,e.visibility]),[
+        ['visibilitychange','hidden'],['freeze','hidden'],['resume','hidden'],['visibilitychange','visible']]);
       assert.equal(sample.verification.status,'passed');
     }
   }finally{await cdp.detach();}

@@ -29,11 +29,12 @@ const server=createServer(async(req,res)=>{
   } catch {console.log('Missing',req.url);res.writeHead(404).end();}
 });
 await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
-let browser;
+let browser,freezeSession;
 const errors=[];
 try {
-  browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding']});
-  const page=await browser.newPage({viewport:{width:360,height:640},hasTouch:true,isMobile:true,deviceScaleFactor:mode==='visual'?2:1});
+  if(freeze)freezeSession=await (await import('./integration/freeze.mjs')).openPlayer(chromium);
+  browser=freezeSession?.browser??await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding']});
+  const page=freezeSession?.page??await browser.newPage({viewport:{width:360,height:640},hasTouch:true,isMobile:true,deviceScaleFactor:mode==='visual'?2:1});
   const log=[];
   page.on('pageerror',e=>{if(errors.length<10)console.log('EXCEPTION',e.stack?.slice(0,950));errors.push(String(e));});
   page.on('console',m=>{
@@ -95,7 +96,8 @@ try {
     },null,{timeout:18000});
     await page.addScriptTag({content:'window.qaReset='+reset.toString()});
     await capture(mode+'-hall');
-    await page.touchscreen.tap(180,389);
+    if(freezeSession)await freezeSession.tap(180,389);
+    else await page.touchscreen.tap(180,389);
     await page.waitForFunction(()=>entry.run.battle.ms>=150 && !entry.loading,null,{timeout:9000});
     const stats=await page.evaluate(()=>{
       const d=cc.director.root.device,gl=d.gl;
@@ -185,7 +187,8 @@ try {
   if(forceGL1 && errors[0]?.startsWith('Error 16405,')) errors.shift();
   assert.deepEqual(errors.slice(0,4),[]);
 } finally {
-  await browser?.close();
+  if(freezeSession)await freezeSession.close();
+  else await browser?.close();
   server.closeAllConnections();
   server.close();
 }

@@ -66,6 +66,7 @@ class Unit {
   readonly sockets = new Map<string,Node>();
   readonly binding?: HeroBinding;
   private head?: Node;
+  presentAt = 0;
   clip = '';
   elapsed = 0;
   constructor(readonly kind: Id, readonly meta: Actor, prefab: Prefab, parent: Node, shared: Map<Material,Material>) {
@@ -151,6 +152,7 @@ export class ActorStage {
   private variants=new Map<Id,Map<Material,Material>>();
   private bundles=new Map<string,AssetManager.Bundle>();
   private units=new Map<number,Unit>();
+  private revision=0;
   private pool=new Map<Id,Unit[]>();
   private fallen=new Map<number,Enemy>();
   private hero!: Unit;
@@ -161,6 +163,7 @@ export class ActorStage {
   private battle?: CourtyardBattle;
   private signature='';
   private attempt=0;
+  private attemptStage=0;
   private disposed=false;
   readonly vfx: InkVfx;
 
@@ -170,8 +173,8 @@ export class ActorStage {
   private async group(name:string) {
     const existing=this.bundles.get(name);
     if(existing) return existing;
-    const result=await this.telemetry.measureLoad({name,attempt:this.attempt,cache:assetManager.getBundle(name)?'warm':'cold',
-      network:typeof navigator==='undefined'?'unknown':navigator.onLine?'online':'offline'},async()=>{
+    const result=await this.telemetry.measureLoad({name,stage:this.attemptStage,attempt:this.attempt,cache:assetManager.getBundle(name)?'warm':'cold',
+      network:this.telemetry.network()},async()=>{
       await loadPair(name);
       return new Promise<AssetManager.Bundle>((ok,fail)=>assetManager.loadBundle(name,(err,b)=>err?fail(err):ok(b)));
     });
@@ -226,7 +229,8 @@ export class ActorStage {
     return this.signature===(hall?'hall':String(b.stage.number));
   }
   async prepare(b:CourtyardBattle,hall:boolean) {
-    this.attempt++;
+    this.attempt=this.attemptStage===b.stage.number?this.attempt+1:1;
+    this.attemptStage=b.stage.number;
     this.signature='';
     this.clearUnits();
     const need=this.required(b,hall);
@@ -305,8 +309,15 @@ export class ActorStage {
     for (const [id,e] of this.fallen) {
       if(b.ms-(e.lastHitAt??0)>=this.index[e.kind].clips.Death.seconds*1000) this.fallen.delete(id);
     }
+    // Keep the existing recycle-before-spawn order without a closure and a
+    // full enemies scan per unit. IDs can be reused with a different prefab.
+    const revision=++this.revision;
+    for (const e of b.enemies) {
+      const current=this.units.get(e.id);
+      if (current && current.kind===e.kind) current.presentAt=revision;
+    }
     for(const [id,u] of this.units) {
-      if(!this.fallen.has(id) && !b.enemies.some(e=>e.id===id && e.kind===u.kind)) {
+      if(u.presentAt!==revision && !this.fallen.has(id)) {
         this.recycle(u);
         this.units.delete(id);
       }

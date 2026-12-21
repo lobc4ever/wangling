@@ -20,7 +20,11 @@ export interface Host {
   friends?: PlayerScore[];
   share?: (text: string) => void;
   demo?: boolean;
-  feedback?: (settings: Preferences, cue: Cue | 'play' | 'pause', broken?: boolean) => void;
+  feedback?: {
+    (settings: Preferences, cue: Cue | 'play' | 'pause', broken?: boolean): void;
+    setVisible?(visible: boolean): void;
+    dispose?(): void;
+  };
 }
 export const SAVE_KEY = 'yanjin.journey.v1';
 const defaults = { left: false, reduced: false, medium: false, inkOff: false, diagnostics: false, music: false, sound: true, vibrate: true };
@@ -245,11 +249,14 @@ export class Journey {
     else this.sync();
   }
   background() {
+    if (this.hidden) return;
     this.hidden = true;
     this.pause();
+    this.host.feedback?.setVisible?.(false);
   }
   foreground() {
     this.hidden = false;
+    this.host.feedback?.setVisible?.(true);
     this.sync();
   }
   pause() {
@@ -259,6 +266,7 @@ export class Journey {
   }
   dispose() {
     this.background();
+    this.host.feedback?.dispose?.();
     this.cancelVideo();
     this.accessToken++;
   }

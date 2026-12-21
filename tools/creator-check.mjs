@@ -6,8 +6,10 @@ import {pathToFileURL} from 'node:url';
 import {reset} from './folio-scenes.mjs';
 const [folder,pw,dest,mode='smoke',manifest,wxDir]=process.argv.slice(2);
 const root=resolve(folder);
-const paired=mode==='pairs'||mode==='pairs-gl1';
-const forceGL1=mode==='gl1'||mode==='pairs-gl1';
+const recovery=['recovery','recovery-gl1','recovery-baseline'].includes(mode);
+const paired=mode==='pairs'||mode==='pairs-gl1'||recovery;
+const freeze=mode==='freeze'||mode==='freeze-gl1';
+const forceGL1=mode==='gl1'||mode==='pairs-gl1'||mode==='recovery-gl1'||mode==='freeze-gl1';
 const packages=paired?JSON.parse(await readFile(resolve(wxDir,'game.json'),'utf8')).subpackages:[];
 const requested=new Set();
 await mkdir(dest,{recursive:true});
@@ -43,7 +45,14 @@ try {
     const old=HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext=function(k,...args){return k==='webgl2'?null:old.call(this,k,...args);};
   });
-  if(paired) await page.addInitScript(groups=>{
+  if(freeze)await page.addInitScript(()=>{
+    // Observe the actual browser AudioContext. No wx emulation in this test.
+    const Context=window.AudioContext;
+    window.AudioContext=class extends Context{
+      constructor(...args){super(...args);window.lastAudio=this;}
+    };
+  });
+  if(paired) await page.addInitScript(({groups,recovery})=>{
     window.calls=[];
     window.GameGlobal={yanjin:{paired:true}};
     window.wx={
@@ -57,7 +66,23 @@ try {
         fetch('/'+g.root+'game.js').then(r=>r.ok?success():fail(Error(name)),fail);
       },
     };
-  },packages);
+    if(recovery) {
+      const events={Hide:new Set(),Show:new Set(),NetworkStatusChange:new Set()};
+      for(const [name,listeners] of Object.entries(events)) {
+        wx['on'+name]=fn=>listeners.add(fn);
+        wx['off'+name]=fn=>listeners.delete(fn);
+      }
+      window.signal=(name,event)=>events[name].forEach(fn=>fn(event));
+      window.listenerCounts=()=>Object.values(events).map(set=>set.size);
+      window.network=online=>signal('NetworkStatusChange',{isConnected:online});
+      window.rates=[];
+      wx.setPreferredFramesPerSecond=fps=>rates.push(fps);
+      window.addEventListener('offline',()=>network(false));
+      window.addEventListener('online',()=>network(true));
+      wx.getNetworkType=({success})=>success({networkType:navigator.onLine?'wifi':'none'});
+      wx.createWebAudioContext=()=>window.audio=new AudioContext();
+    }
+  },{groups:packages,recovery});
   await page.goto('http://127.0.0.1:'+server.address().port);
   const capture=name=>page.screenshot({path:resolve(dest,name+'.png')});
   try {
@@ -101,7 +126,13 @@ try {
       const task=await import('./integration/'+(mode==='reel'?'trace':mode)+'.mjs');
       await task.run({page,manifest,output,capture,stats,dest,browser,reel:mode==='reel'});
     }
-    if(paired) {
+    if(recovery) {
+      const {run}=await import('./integration/recovery.mjs');
+      await run({page,output,capture,errors,baseline:mode==='recovery-baseline'});
+    } else if(freeze) {
+      const {run}=await import('./integration/freeze.mjs');
+      await run({page,output,capture});
+    } else if(paired) {
       assert.deepEqual(await page.evaluate(()=>calls),['mountains','act01','ink0']);
       const {run}=await import('./integration/trace.mjs');
       await run({page,manifest,output,capture});

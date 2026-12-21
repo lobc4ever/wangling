@@ -34,7 +34,7 @@ export async function run({page,capture,output,browser,stats}) {
       telemetry.enable(entry.launchAt);
       telemetry.markFirstScreen();
       try {
-        const sample=await telemetry.runStandard({fps:60,quality,build:'v0.10.0-rc.2',source:'web'},{
+        const sample=await telemetry.runStandard({fps:60,quality,build:'v0.10.0-rc.3',source:'web'},{
           prepare(){crowd();},
           visibleEnemies(){
             let count=0;

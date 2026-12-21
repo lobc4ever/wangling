@@ -1,8 +1,16 @@
-export type Quality = 'high' | 'medium' | 'low';
+export type Quality = 'high' | 'medium' | 'low' | 'off';
 export type RunConfig = { fps: 30 | 60; quality: Quality; build: string; source: 'web' | 'wechat-tool' | 'wechat-device' };
 export type Counters = { drawCalls?: number; triangles?: number; heapBytes?: number };
-type Load = { name: string; cache: 'cold' | 'warm'; attempt: number; network: 'online' | 'offline' | 'unknown' };
-type LoadResult = Load & { ms: number; result: 'ok' | 'failed'; error?: string };
+type Load = {
+  name: string; cache: 'cold' | 'warm'; attempt: number; network: 'online' | 'offline' | 'unknown';
+  /** A subpackage may contain several individually loaded landscapes. */
+  asset?: string; stage?: number;
+};
+type LoadResult = Load & {
+  ms: number; result: 'ok' | 'failed'; error?: string;
+  /** Present only when connectivity changes while this request is in flight. */
+  endNetwork?: Load['network'];
+};
 type Flash = { start: number; end: number | null; firstFrameMs: number | null };
 
 type WeChat = {
@@ -12,7 +20,7 @@ type WeChat = {
 };
 type Platform = {
   wx?: WeChat;
-  navigator?: { userAgent?: string };
+  navigator?: { userAgent?: string; onLine?: boolean };
   performance?: { now(): number; memory?: { usedJSHeapSize?: number } };
 };
 
@@ -79,7 +87,11 @@ export class PerfTelemetry {
   private startupMs: number | null = null;
   private launchAt: number | null = null;
   private loadResults: LoadResult[] = [];
+  private connected?: boolean;
   private hiddenTransitions = 0;
+  private hiddenAt?: number;
+  private cancelResume?: () => void;
+  private resumes: { backgroundMs: number; firstDrawMs: number }[] = [];
   private flashAllowed = 0;
   private flashes: Flash[] = [];
   private gc: { atMs: number; durationMs: number; source: string }[] = [];
@@ -101,10 +113,14 @@ export class PerfTelemetry {
     this.startupMs = null;
     this.loadResults = [];
     this.hiddenTransitions = 0;
+    this.resumes = [];
   }
 
   disable() {
     this.enabled = false;
+    this.cancelResume?.();
+    this.cancelResume = undefined;
+    this.hiddenAt = undefined;
     this.stopRun?.();
     this.host.panel?.(null);
   }
@@ -117,7 +133,51 @@ export class PerfTelemetry {
   }
 
   markHidden() {
-    if (this.enabled) this.hiddenTransitions++;
+    if (!this.enabled || this.hiddenAt !== undefined) return;
+    this.cancelResume?.();
+    this.cancelResume = undefined;
+    this.hiddenAt = this.now();
+    this.hiddenTransitions++;
+  }
+
+  markShown() {
+    if (!this.enabled || this.hiddenAt === undefined) return;
+    const shown = this.now(), backgroundMs = shown - this.hiddenAt;
+    this.hiddenAt = undefined;
+    this.cancelResume = this.host.afterDraw(() => {
+      this.cancelResume?.();
+      this.cancelResume = undefined;
+      this.resumes.push({ backgroundMs, firstDrawMs: this.now() - shown });
+      if (this.resumes.length > 32) this.resumes.shift();
+    });
+  }
+
+  setConnected(connected: boolean) { this.connected = connected; }
+
+  network(): Load['network'] {
+    const connected = this.connected ?? this.platform.navigator?.onLine;
+    return connected === undefined ? 'unknown' : connected ? 'online' : 'offline';
+  }
+
+  /** Return copies so probes cannot mutate the running session. */
+  snapshot() {
+    const packages = this.loadResults.map(row => ({ ...row }));
+    const offlineRetries = packages.flatMap(({ name, asset, stage, attempt, network, endNetwork, result }, index) => {
+      if (result !== 'failed' || (network !== 'offline' && endNetwork !== 'offline')) return [];
+      // Never match a previous success, another landscape, or a fresh retry chain.
+      let successfulAttempt: number | null = null;
+      for (let i = index + 1; i < packages.length; i++) {
+        const row = packages[i];
+        if (row.name !== name || row.asset !== asset || row.stage !== stage) continue;
+        if (row.attempt <= attempt) break;
+        if (row.result === 'ok') {
+          if ((row.endNetwork ?? row.network) === 'online') successfulAttempt = row.attempt;
+          break;
+        }
+      }
+      return [{ name, asset, stage, failedAttempt: attempt, recovered: successfulAttempt !== null, successfulAttempt }];
+    });
+    return { packages, offlineRetries, resumes: this.resumes.map(row => ({ ...row })) };
   }
 
   /** An event from the accepted action, in the frame clock domain. */
@@ -140,13 +200,17 @@ export class PerfTelemetry {
   }
 
   /** Wrap the actual load, preserving its result and failure semantics. */
-  async measureLoad<T>(load: Load, perform: () => T | Promise<T>): Promise<T> {
+  async measureLoad<T>(load: Load, perform: () => T | Promise<T>, current?: () => boolean): Promise<T> {
     if (!this.enabled) return perform();
     const start = this.now();
     const generation = this.generation;
     const record = (result: LoadResult['result'], error?: string) => {
-      if (this.enabled && generation === this.generation) {
-        this.loadResults.push({ ...load, ms: this.now() - start, result, error });
+      if (this.enabled && generation === this.generation && (!current || current())) {
+        const row: LoadResult = { ...load, ms: this.now() - start, result, error };
+        const network = this.network();
+        if (network !== 'unknown' && network !== load.network) row.endNetwork = network;
+        this.loadResults.push(row);
+        if (this.loadResults.length > 128) this.loadResults.shift();
       }
     };
     try {
@@ -260,13 +324,6 @@ export class PerfTelemetry {
         && frames.p95Ms !== null && action.p95Ms !== null;
       const frameGatePassed = valid && frames.p95Ms! <= p95LimitMs && action.p95Ms! <= p95LimitMs
         && longRatio !== null && longRatio <= 0.01;
-      const loads = this.loadResults.slice();
-      const offlineRetries = loads.filter(row => row.network === 'offline' && row.result === 'failed')
-        .map(({ name, cache, attempt }) => {
-          const retry = loads.find(row => row.name === name && row.cache === cache && row.attempt > attempt
-            && row.network === 'online' && row.result === 'ok');
-          return { name, failedAttempt: attempt, recovered: !!retry, successfulAttempt: retry?.attempt ?? null };
-        });
       this.host.panel?.(`P95 ${frames.p95Ms?.toFixed(2) ?? '—'} ms · 闪身窗 ${action.p95Ms?.toFixed(2) ?? '—'} ms\n`
         + `长帧 ${longRatio === null ? '—' : (100 * longRatio).toFixed(2) + '%'} · ${!valid ? '无效' : frameGatePassed ? '通过帧门槛' : '超帧门槛'}`);
 
@@ -283,7 +340,7 @@ export class PerfTelemetry {
         memory: { peakSampledHeapBytes: heapBytes, heapSource, gcEvents: this.gc.map(event => ({
           ...event, atMs: event.atMs - start,
         })) },
-        packages: loads, offlineRetries,
+        ...this.snapshot(),
       };
     } finally {
       clearTimeout(timer);

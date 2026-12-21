@@ -16,6 +16,11 @@ type Callback = { success(): void; fail(): void };
 interface OpenContext { canvas: HTMLCanvasElement; postMessage(data: object): void }
 interface Network { isConnected: boolean }
 export interface Wechat {
+  onHide?(callback: () => void): void;
+  offHide?(callback: () => void): void;
+  onShow?(callback: () => void): void;
+  offShow?(callback: () => void): void;
+  getNetworkType?(options: { success(info: { networkType: string }): void }): void;
   onMemoryWarning?(callback: () => void): void;
   offMemoryWarning?(callback: () => void): void;
   triggerGC?(): void;
@@ -44,12 +49,15 @@ declare const GameGlobal: { yanjin?: { all?: string; revive?: string; board?: bo
 export function environment() {
   return typeof wx !== 'undefined' && typeof wx.getStorageSync === 'function' ? wx : undefined;
 }
-export function feedback(api?: Wechat): Host['feedback'] {
+export function feedback(api?: Wechat) {
   let ctx: AudioContext | undefined;
+  let output: GainNode | undefined;
+  let visible = true, disposed = false;
   let next = 0, index = 0, duckUntil = 0;
   let air: AudioBuffer | undefined;
   const takes = new Map<string, number>();
-  return (settings: Preferences, cue, broken) => {
+  const play: NonNullable<Host['feedback']> = (settings: Preferences, cue, broken) => {
+    if (disposed || !visible) return;
     try {
       const heavy = cue === 'heavy' || cue === 'execute' || cue === 'shock';
       if ((cue === 'hit' || heavy) && settings.vibrate) {
@@ -61,13 +69,17 @@ export function feedback(api?: Wechat): Host['feedback'] {
       ctx ??= api ? api.createWebAudioContext?.() : new AudioContext();
       if (!ctx) return;
       const audio = ctx, now = audio.currentTime;
+      if (!output) {
+        output = audio.createGain();
+        output.connect(audio.destination);
+      }
       if (audio.state === 'suspended' && cue !== 'play' && audio.resume) void audio.resume()?.catch(() => {});
       const sound = (hz: number, duration: number, volume: number, end = hz, delay = 0, noise = false) => {
         const at = now + delay, gain = audio.createGain();
         gain.gain.setValueAtTime(0, at);
         gain.gain.linearRampToValueAtTime(volume, at + (noise ? 0.009 : 0.003));
         gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
-        gain.connect(audio.destination);
+        gain.connect(output!);
         const src = noise ? audio.createBufferSource() : audio.createOscillator();
         const band = noise ? audio.createBiquadFilter() : undefined;
         if (band && 'buffer' in src) {
@@ -113,6 +125,29 @@ export function feedback(api?: Wechat): Host['feedback'] {
       }
     } catch { /* Hardware feedback is optional. */ }
   };
+  // Never replay a buffered hit or haptic after a foreground transition.
+  play.setVisible = show => {
+    if (disposed || visible === show) return;
+    visible = show;
+    next = duckUntil = 0;
+    if (!show) {
+      const old = output;
+      output = undefined;
+      try { old?.disconnect(); } catch { /* Optional on older WeChat. */ }
+    }
+    try {
+      const pending = show ? ctx?.resume?.() : ctx?.suspend?.();
+      void pending?.catch(() => {});
+    } catch { /* The next user gesture may unlock audio. */ }
+  };
+  play.dispose = () => {
+    if (disposed) return;
+    play.setVisible?.(false);
+    disposed = true;
+    try { void ctx?.close?.()?.catch(() => {}); } catch { /* Context already closed. */ }
+    ctx = air = undefined;
+  };
+  return play;
 }
 
 export function wechatHost(api: Wechat, config = typeof GameGlobal === 'undefined' ? {} : GameGlobal.yanjin ?? {}) {

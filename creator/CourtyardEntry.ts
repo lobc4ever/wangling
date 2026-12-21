@@ -48,7 +48,15 @@ export class CourtyardEntry extends Component {
   private texture?: Texture2D;
   private boardFrame?: SpriteFrame;
   private refresh = 0;
-  private network = (event: { isConnected: boolean }) => { if (event.isConnected) this.journey.online(); };
+  private networkRevision = 0;
+  private network = (event: { isConnected: boolean }) => {
+    this.networkRevision++;
+    this.telemetry.setConnected(event.isConnected);
+    if (event.isConnected) this.journey.online();
+  };
+  private hidden = true;
+  private wxHide = () => this.hide();
+  private wxShow = () => this.show();
   @_decorator.property(EffectAsset) ink: EffectAsset | null = null;
   private stage!: ActorStage;
   private loading=false;
@@ -69,13 +77,17 @@ export class CourtyardEntry extends Component {
     if(!this.loading) this.stage.trim();
     this.api?.triggerGC?.();
   };
+  private preferredSet=false;
   private benchmark=({benchmarkLevel}:{benchmarkLevel:number})=>{
-    if (!this.api) return;
+    if (!this.api || !this.isValid) return;
     const ios=this.api.getDeviceInfo?.().platform==='ios';
     this.lowDevice=benchmarkLevel>0 && benchmarkLevel<=(ios?29:22);
     const fps=this.lowDevice ? 30 : 60;
-    game.frameRate=fps;
-    this.api.setPreferredFramesPerSecond?.(fps);
+    // The mini-game pacer forwards changes and restarts rAF. Its initial
+    // value is 60, so an unchanged first 60 never reaches wx via the setter.
+    if (game.frameRate !== fps) game.frameRate = fps;
+    else if (!this.preferredSet && fps === 60) this.api.setPreferredFramesPerSecond?.(fps);
+    this.preferredSet=true;
     director.root!.pipeline.shadingScale=Math.min(1,(this.lowDevice?1.5:2)/screen.devicePixelRatio);
   };
   private scenery!: InkStageRenderer;
@@ -99,8 +111,6 @@ export class CourtyardEntry extends Component {
     configureLens(camera);
     camera.visibility &= ~Layers.Enum.UI_2D;
     camera.priority = 0;
-    // The scroll draws first, preserving colour but clearing depth for actors and tells.
-    this.scenery = new InkStageRenderer(camera);
     this.actors = new Node('战斗角色');
     scene.addChild(this.actors);
 
@@ -134,6 +144,8 @@ export class CourtyardEntry extends Component {
     this.paint = new CanvasPainting(this.hudNode, this.api ? 1 : 2);
     this.stats=cocosTelemetryHost(this.hudNode);
     this.telemetry=new PerfTelemetry(this.stats);
+    // The scroll draws first, preserving colour but clearing depth for actors and tells.
+    this.scenery = new InkStageRenderer(camera, this.telemetry);
     this.stage=new ActorStage(this.actors,camera,this.ink,this.telemetry);
     try {
       this.benchmark({benchmarkLevel:this.api?.getDeviceInfo?.().benchmarkLevel ?? 0});
@@ -150,6 +162,12 @@ export class CourtyardEntry extends Component {
     input.on(Input.EventType.KEY_DOWN, this.keyDown, this);
     game.on(Game.EVENT_HIDE, this.hide, this);
     game.on(Game.EVENT_SHOW, this.show, this);
+    // Cocos usually forwards wx events. The raw pair also covers a missing
+    // forwarded notification. Both paths enter the same idempotent state.
+    if (this.api?.onHide && this.api.offHide && this.api.onShow && this.api.offShow) {
+      this.api.onHide(this.wxHide);
+      this.api.onShow(this.wxShow);
+    }
     this.api?.onMemoryWarning?.(this.memoryWarning);
     this.api?.onNetworkStatusChange?.(this.network);
     this.show();
@@ -163,6 +181,9 @@ export class CourtyardEntry extends Component {
     input.off(Input.EventType.KEY_DOWN, this.keyDown, this);
     game.off(Game.EVENT_HIDE, this.hide, this);
     game.off(Game.EVENT_SHOW, this.show, this);
+    this.api?.offHide?.(this.wxHide);
+    this.api?.offShow?.(this.wxShow);
+    this.networkRevision++;
     this.api?.offMemoryWarning?.(this.memoryWarning);
     this.api?.offNetworkStatusChange?.(this.network);
     this.hide();
@@ -193,9 +214,9 @@ export class CourtyardEntry extends Component {
   private async prepare(hall:boolean) {
     this.loading=true;
     this.loadingPage();
+    const battle = this.run.battle;
     try {
       this.cameraPose();
-      const battle = this.run.battle;
       await this.scenery.prepare(battle.stage);
       if (!this.isValid || this.run.battle !== battle) return;
       await this.stage.prepare(battle,hall);
@@ -203,7 +224,7 @@ export class CourtyardEntry extends Component {
       this.api?.triggerGC?.();
       this.telemetry.markFirstScreen();
     } catch(error) {
-      if(this.isValid) {
+      if(this.isValid && this.run.battle === battle) {
         console.error('关卡载入失败',error);
         this.failed=true;
         this.loadingPage();
@@ -211,6 +232,7 @@ export class CourtyardEntry extends Component {
     } finally { this.loading=false; }
   }
   update(dt: number) {
+    if (this.hidden) return;
     this.resize();
     if(this.loading || this.failed) return;
     this.run.camera.useBattleLens();
@@ -254,10 +276,32 @@ export class CourtyardEntry extends Component {
     }
   }
   lateUpdate() {
-    if(!this.loading && !this.failed && this.lastBattle===this.run.battle) this.stage.late();
+    if(!this.hidden && !this.loading && !this.failed && this.lastBattle===this.run.battle) this.stage.late();
   }
-  private hide() { this.telemetry?.markHidden(); this.book.background(); }
-  private show() { this.previousWidth = 0; this.journey.foreground(); }
+  private hide() {
+    if (this.hidden) return;
+    this.hidden = true;
+    this.networkRevision++;
+    this.telemetry.markHidden();
+    this.book.background();
+  }
+  private show() {
+    if (!this.hidden) return;
+    this.hidden = false;
+    this.previousWidth = this.previousHeight = this.refresh = this.panelAt = 0;
+    this.telemetry.markShown();
+    this.stage.vfx.resume();
+    this.journey.foreground(); // Gameplay stays paused until the player's countdown.
+    if (this.failed || this.loading) this.loadingPage();
+    const revision = ++this.networkRevision;
+    try {
+      this.api?.getNetworkType?.({ success: ({ networkType }) => {
+        if (revision === this.networkRevision && networkType && networkType !== 'unknown') {
+          this.telemetry.setConnected(networkType !== 'none');
+        }
+      } });
+    } catch { /* Network events and the Web navigator remain available. */ }
+  }
 
   private drawBoard(dt: number) {
     const canvas = 'canvas' in this.host ? this.host.canvas as HTMLCanvasElement : undefined;
@@ -315,6 +359,9 @@ export class CourtyardEntry extends Component {
       if (info) this.viewport = safePortrait(width, height, info, this.api?.getMenuButtonBoundingClientRect?.().bottom);
     } catch { /* Older runtimes use Creator's safe area. */ }
     const { left, top, scale } = this.viewport;
+    // The scroll already clears the complete window on a full-bleed portrait.
+    // Retain the extra clear only when the safe viewport exposes letterboxing.
+    this.barsNode.active = left !== 0 || top !== 0 || WIDTH * scale < width || HEIGHT * scale < height;
     const rect = new Rect(left / width, (height - top - HEIGHT * scale) / height, WIDTH * scale / width, HEIGHT * scale / height);
     this.battleCamera.rect = rect;
     this.displayCamera.rect = rect.clone();
@@ -327,18 +374,18 @@ export class CourtyardEntry extends Component {
   }
 
   private touchStart(event: EventTouch) {
-    if(this.loading) return;
+    if(this.hidden || this.loading) return;
     if(this.failed) { this.failed=false; return; }
     this.resize();
     this.run.camera.useBattleLens();
     this.book.press(event.getID() ?? 0, this.coordinates(event));
   }
-  private touchMove(event: EventTouch) { this.book.drag(event.getID() ?? 0, this.coordinates(event)); }
-  private touchEnd(event: EventTouch) { this.book.release(event.getID() ?? 0, this.coordinates(event)); }
+  private touchMove(event: EventTouch) { if(!this.hidden) this.book.drag(event.getID() ?? 0, this.coordinates(event)); }
+  private touchEnd(event: EventTouch) { if(!this.hidden) this.book.release(event.getID() ?? 0, this.coordinates(event)); }
   private touchCancel(event: EventTouch) { this.book.cancel(event.getID() ?? 0); }
 
   private keyDown(event: EventKeyboard) {
-    if(this.loading) return;
+    if(this.hidden || this.loading) return;
     if(this.failed) { this.failed=false; return; }
     switch (event.keyCode) {
       case KeyCode.ENTER: this.book.key('primary'); break;

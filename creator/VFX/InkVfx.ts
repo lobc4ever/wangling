@@ -38,8 +38,10 @@ class Stream {
     private readonly pages: ArrayBuffer[][] = [];
     private readonly indexPages: ArrayBuffer[] = [];
     private readonly renderers: MeshRenderer[] = [];
-    constructor(readonly batch: Batch) {
+    private uploadTopology: boolean;
+    constructor(readonly batch: Batch, private readonly fixedQuads = false) {
         const b = batch;
+        this.uploadTopology = fixedQuads;
         this.mesh = utils.MeshUtils.createDynamicMesh(
             0,
             {
@@ -63,8 +65,10 @@ class Stream {
                 bytes(b.colors, n * 4),
             ]);
         }
-        for (let i = 0; i < b.indices16.length; i += 384)
-            this.indexPages.push(bytes(b.indices16, Math.min(i + 384, b.indices16.length)));
+        if (!fixedQuads) {
+            for (let i = 0; i < b.indices16.length; i += 384)
+                this.indexPages.push(bytes(b.indices16, Math.min(i + 384, b.indices16.length)));
+        }
     }
     renderer(root: Node, name: string, layer: number, mat: Material) {
         const n = new Node(name);
@@ -76,14 +80,24 @@ class Stream {
         this.renderers.push(mr);
         return mr;
     }
+    invalidateTopology() { this.uploadTopology = this.fixedQuads; }
     upload() {
         const b = this.batch;
         if (!b.elements) return;
         const sm = this.mesh.renderingSubMeshes[0],
             buffers = sm.vertexBuffers;
         const sets = this.pages[(b.vertices - 1) >> 7];
-        for (let k = 0; k < 4; k++) buffers[k].update(sets[k]);
-        sm.indexBuffer!.update(this.indexPages[Math.floor((b.elements - 1) / 384)]);
+        buffers[0].update(sets[0]);
+        buffers[1].update(sets[1]);
+        buffers[3].update(sets[3]);
+        if (!this.fixedQuads) {
+            buffers[2].update(sets[2]);
+            sm.indexBuffer!.update(this.indexPages[Math.floor((b.elements - 1) / 384)]);
+        } else if (this.uploadTopology) {
+            buffers[2].update(bytes(b.uvs, b.uvs.length));
+            sm.indexBuffer!.update(bytes(b.indices16, b.indices16.length));
+            this.uploadTopology = false;
+        }
         if (sm.drawInfo) {
             sm.drawInfo.indexCount = b.elements;
             sm.drawInfo.vertexCount = b.vertices;
@@ -150,6 +164,8 @@ export class InkVfx extends Component {
     get fallback() {
         return this.webgl1;
     }
+    /** Rebind immutable buffers on the first visible frame after resuming. */
+    resume() { this.splats?.invalidateTopology(); }
     get drawCalls() {
         return (
             (this.system.geometry.elements ? 1 : 0) + (this.system.field.elements ? (this.usesField ? 2 : 1) : 0)
@@ -187,7 +203,7 @@ export class InkVfx extends Component {
                     throw Error('VFX shader compile error, technique ' + i);
             }
             this.inkStream = new Stream(this.system.geometry);
-            this.splats = new Stream(this.system.field);
+            this.splats = new Stream(this.system.field, true);
             const layer = Layers.Enum.DEFAULT;
             this.art = this.inkStream.renderer(root, 'Ink and warnings', layer, this.materials[DRAW]);
             this.dye = this.splats.renderer(root, 'Single-pass dye', layer, this.materials[DYE]);
@@ -246,7 +262,8 @@ export class InkVfx extends Component {
             for (let i = 0; i < 4; i++) {
                 const x = i & 2 ? 0.01 : -0.01,
                     y = i & 1 ? 0.01 : -0.01;
-                b.raw(x, y, 0, 0, 0, 0, x, y, 0, 0, 0, 0);
+                const uvScale = b === s.field ? 100 : 1;
+                b.raw(x, y, 0, 0, 0, 0, x * uvScale, y * uvScale, 0, 0, 0, 0);
             }
             b.span();
         }

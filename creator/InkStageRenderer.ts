@@ -5,6 +5,7 @@ import {
 import type { Point } from '../game/field.ts';
 import type { Stage } from '../game/waves.ts';
 import { environment } from '../game/platform.ts';
+import type { PerfTelemetry } from './qa/PerfTelemetry';
 
 export type InkQuality = 'high' | 'medium' | 'low' | 'off';
 export interface InkFrame {
@@ -240,11 +241,13 @@ export class InkStageRenderer {
   private active?: Stage;
   private id = 0;
   private generation = 0;
+  private retryStage?: number;
+  private attempt = 0;
   private disposed = false;
   private pending: Promise<void> = Promise.resolve();
   private detail = this.webgl1 ? 0 : 2;
 
-  constructor(private readonly battle: Camera) {
+  constructor(private readonly battle: Camera, private readonly telemetry?: PerfTelemetry) {
     this.originalLayer = battle.visibility & LAYER;
     this.originalClear = battle.clearFlags;
     battle.visibility &= ~LAYER;
@@ -282,7 +285,30 @@ export class InkStageRenderer {
   prepare(stage: Stage) {
     if (this.disposed) return Promise.reject(Error('InkStageRenderer disposed'));
     const token = ++this.generation;
-    const job = this.pending.then(() => this.load(stage, token));
+    const job = this.pending.then(async () => {
+      if (token !== this.generation) return;
+      const stats = this.telemetry;
+      if (!stats) return this.load(stage, token);
+      const asset = stage.model;
+      // An open mountains bundle alone says nothing about Stage03's texture or geometry.
+      const warm = stage === this.active || !!(this.bundle?.get(asset, BufferAsset)
+        && this.bundle.get(asset + '/texture', Texture2D));
+      const attempt = this.retryStage === stage.number ? this.attempt + 1 : 1;
+      this.retryStage = undefined;
+      const current = () => token === this.generation && !this.disposed;
+      try {
+        await stats.measureLoad({
+          name: BUNDLE, asset, stage: stage.number, cache: warm ? 'warm' : 'cold',
+          attempt, network: stats.network(),
+        }, () => this.load(stage, token), current);
+      } catch (error) {
+        if (current()) {
+          this.retryStage = stage.number;
+          this.attempt = attempt;
+        }
+        throw error;
+      }
+    });
     this.pending = job.catch(() => {});
     return job;
   }
@@ -406,6 +432,7 @@ export class InkStageRenderer {
   release() {
     if (this.disposed) return;
     this.generation++;
+    this.retryStage = undefined;
     this.unload();
   }
 

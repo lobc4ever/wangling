@@ -1,0 +1,312 @@
+--- a/cocos/rendering/custom/define.ts
++++ b/cocos/rendering/custom/define.ts
+@@ -410,7 +410,9 @@
+ export function getDescBinding (descId, descData: DescriptorSetData): number {
+     const layoutData = descData;
+     // find descriptor binding
+-    for (const block of layoutData.descriptorSetLayoutData.descriptorBlocks) {
++    const blocks = layoutData.descriptorSetLayoutData.descriptorBlocks;
++    for (let b = 0; b < blocks.length; ++b) {
++        const block = blocks[b];
+         for (let i = 0; i !== block.descriptors.length; ++i) {
+             if (descId === block.descriptors[i].descriptorID) {
+                 return block.offset + i;
+@@ -613,16 +615,49 @@
+     updateGlobalDescBuffer(descKey, vals);
+ }
+
++// A constant absent from a pass still requires the default UBO writes. Cache
++// their ordered destinations per compiled layout, never their changing values.
++// Invalidate when the engine discovers another shared uniform block.
++interface YJDefaultRoute {
++    size: number;
++    ids: number[];
++    buffers: number[][];
++}
++const yjDefaults = new WeakMap<DescriptorSetData, Map<number, YJDefaultRoute>>();
++
++function yjConstantName (index: Map<string, number>, key: number): string {
++    for (const [name, id] of index) {
++        if (id === key) return name;
++    }
++    throw new Error(`Unknown pass constant ${key}`);
++}
++
+ export function updatePerPassUBO (layout: string, sceneId: number, idxRD: number, user: RenderData): void {
+     const { constants, samplers, textures, buffers } = user;
+     const webPip = cclegacy.director.root.pipeline as WebPipeline;
+     const lg = webPip.layoutGraph;
+     const descriptorSetData = getDescriptorSetDataFromLayout(layout)!;
+     currBindBuffs.clear();
+-    for (const [key, data] of constants) {
++    // ES5 iteration emits an iterator result and a pair per entry. Visit the
++    // live maps in insertion order, without materialising [key, value] pairs.
++    if (constants.size) constants.forEach((data, key) => {
+         let constantBlock = constantBlockMap.get(key);
+         if (!constantBlock) {
+-            const currMemKey = Array.from(lg.constantIndex).find(([_, v]) => v === key)![0];
++            let routes = yjDefaults.get(descriptorSetData);
++            if (!routes) {
++                routes = new Map<number, YJDefaultRoute>();
++                yjDefaults.set(descriptorSetData, routes);
++            }
++            const route = routes.get(key);
++            if (route && route.size === uniformBlockMap.size) {
++                for (let i = 0; i < route.ids.length; ++i) {
++                    updateDefaultConstantBlock(route.ids[i], sceneId, idxRD, route.buffers[i], descriptorSetData);
++                }
++                return;
++            }
++            const ids: number[] = [];
++            const buffers: number[][] = [];
++            const currMemKey = yjConstantName(lg.constantIndex, key);
+             for (const [block, blockId] of lg.attributeIndex) {
+                 const constantBuff = addConstantBuffer(block, layout);
+                 if (!constantBuff) continue;
+@@ -631,6 +666,8 @@
+                 if (offset === -1) {
+                     // Although the current uniformMem does not belong to the current uniform block,
+                     // it does not mean that it should not be bound to the corresponding descriptor.
++                    ids.push(blockId);
++                    buffers.push(constantBuff);
+                     updateDefaultConstantBlock(blockId, sceneId, idxRD, constantBuff, descriptorSetData);
+                     continue;
+                 }
+@@ -641,42 +678,45 @@
+                 constantBlock.offset = offset;
+                 updateConstantBlock(constantBlock, data, descriptorSetData, sceneId, idxRD);
+             }
++            if (!constantBlock) {
++                routes.set(key, { size: uniformBlockMap.size, ids, buffers });
++            }
+         } else {
+             updateConstantBlock(constantBlock, data, descriptorSetData, sceneId, idxRD);
+         }
+-    }
++    });
+
+     const descriptorSet = descriptorSetData.descriptorSet!;
+-    for (const [key, value] of textures) {
++    if (textures.size) textures.forEach((value, key) => {
+         const bindId = getDescBinding(key, descriptorSetData);
+-        if (bindId === -1) { continue; }
++        if (bindId === -1) { return; }
+         const tex = descriptorSet.getTexture(bindId);
+         if (value !== tex
+         // @ts-ignore
+         || (!tex.gpuTexture && !(tex.gpuTextureView && tex.gpuTextureView.gpuTexture))) {
+             bindGlobalDesc(descriptorSet, bindId, value);
+         }
+-    }
+-    for (const [key, value] of samplers) {
++    });
++    if (samplers.size) samplers.forEach((value, key) => {
+         const bindId = getDescBinding(key, descriptorSetData);
+-        if (bindId === -1) { continue; }
++        if (bindId === -1) { return; }
+         const sampler = descriptorSet.getSampler(bindId);
+         if (sampler !== value) {
+             bindGlobalDesc(descriptorSet, bindId, value);
+         }
+-    }
+-    for (const [key, value] of currBindBuffs) {
++    });
++    if (currBindBuffs.size) currBindBuffs.forEach((value, key) => {
+         const buffManager = buffsMap.get(key)!;
+         buffManager.updateBuffer(value, descriptorSetData);
+-    }
+-    for (const [key, value] of buffers) {
++    });
++    if (buffers.size) buffers.forEach((value, key) => {
+         const bindId = getDescBinding(key, descriptorSetData);
+-        if (bindId === -1) { continue; }
++        if (bindId === -1) { return; }
+         const buffer = descriptorSet.getBuffer(bindId);
+         if (!buffer) {
+             bindGlobalDesc(descriptorSet, bindId, value);
+         }
+-    }
++    });
+ }
+
+ export function hashCombineKey (val): string {
+--- a/cocos/rendering/custom/web-pipeline-types.ts
++++ b/cocos/rendering/custom/web-pipeline-types.ts
+@@ -520,7 +520,7 @@
+     }
+
+     public static setMat4 (lg: LayoutGraphData, data: RenderData, name: string, mat: Mat4, idx = 0): void {
+-        const info =  WebSetter.getConstantInfo(lg, data, name);
++        const info = WebSetter.getConstantInfo(lg, data, name, idx === 0 ? 16 : 0);
+         Mat4.toArray(info.dataArr, mat, idx * 16);
+         data.constants.set(info.constantID, info.dataArr);
+     }
+@@ -555,19 +555,36 @@
+         CoreColor.toArray(info.dataArr, color, idx * 4);
+         data.constants.set(info.constantID, info.dataArr);
+     }
+-    public static getConstantInfo (lg: LayoutGraphData, data: RenderData, name: string): { constantID: number, dataArr: Array<number>} {
++    // RenderData is already pooled. Keep scratch storage with its owner so
++    // cameras and queued passes can never share the same writable arrays.
++    private static readonly yjUniformData = new WeakMap<RenderData, Map<number, { constantID: number; dataArr: number[] }>>();
++    public static getConstantInfo (lg: LayoutGraphData, data: RenderData, name: string, width = 0): { constantID: number, dataArr: Array<number>} {
+         const constantID = lg.constantIndex.get(name)!;
+         if (constantID === undefined) {
+             throw new Error(`Constant with name ${name} not found.`);
+         }
+-        const dataArr = data.constants.get(constantID)! || [];
+-        return { constantID, dataArr };
++        let pool = WebSetter.yjUniformData.get(data);
++        if (!pool) {
++            pool = new Map();
++            WebSetter.yjUniformData.set(data, pool);
++        }
++        let info = pool.get(constantID);
++        if (!info) {
++            info = { constantID, dataArr: [] };
++            pool.set(constantID, info);
++        }
++        const existing = data.constants.get(constantID);
++        if (existing && existing !== info.dataArr) return { constantID, dataArr: existing };
++        // The first complete write overwrites every element. Indexed partial
++        // writes still get an empty array, as they do in the stock engine.
++        if (!existing && info.dataArr.length !== width) info.dataArr.length = 0;
++        return info;
+     }
+     public setVec4 (name: string, vec: Vec4, idx = 0): void {
+         WebSetter.setVec4(this._lg, this._data, name, vec, idx);
+     }
+     public static setVec4 (lg: LayoutGraphData, data: RenderData, name: string, vec: Vec4, idx = 0): void {
+-        const info =  WebSetter.getConstantInfo(lg, data, name);
++        const info = WebSetter.getConstantInfo(lg, data, name, idx === 0 ? 4 : 0);
+         Vec4.toArray(info.dataArr, vec, idx * 4);
+         data.constants.set(info.constantID, info.dataArr);
+     }
+--- a/pal/pacer/pacer-web.ts
++++ b/pal/pacer/pacer-web.ts
+@@ -110,14 +110,22 @@
+         this._frameCount = 0;
+     }
+
++    private _lastRafStamp = -1;
+     _handleRAF = (stamp: number): void => {
+-        const currTime = performance.now();
+-        const elapseTime = currTime - this._startTime;
+-        const elapseFrame = Math.floor(elapseTime / this._frameTime);
+-        if (elapseFrame < 0) {
++        if (!this._isPlaying) return;
++        // Use the display timestamp for slot selection only. Dispatch latency
++        // can vary across callbacks for the same refresh. Do not alter game dt.
++        const wall = performance.now();
++        const currTime = Number.isFinite(stamp) && stamp > 0 && Math.abs(wall - stamp) < 1000 ? stamp : wall;
++        if (!this._frameCount || currTime < this._lastRafStamp || currTime - this._lastRafStamp > FRAME_RESET_TIME) {
+             this._startTime = currTime;
+             this._frameCount = 0;
+         }
++        this._lastRafStamp = currTime;
++        // Absorb sub-millisecond browser timestamp rounding without accumulating
++        // error. Missed slots are skipped; a callback can never tick twice.
++        const bias = Math.min(0.75, this._frameTime * 0.1);
++        const elapseFrame = Math.floor((currTime - this._startTime + bias) / this._frameTime);
+         if (elapseFrame < this._frameCount) {
+             this._stHandle = this._rAF.call(window, this._handleRAF);
+         } else {
+--- a/pal/pacer/pacer-minigame.ts
++++ b/pal/pacer/pacer-minigame.ts
+@@ -32,13 +32,71 @@
+     private declare _updateCallback: () => void;
+     private _targetFrameRate = 60;
+     private _isPlaying = false;
++    // The WeChat build normally accepts every native callback. Some hosts
++    // consistently deliver ~22 Hz for a request of 30, even with ample CPU
++    // headroom. Only those hosts try one update per pair of 60 Hz callbacks.
++    private _yjPaired = false;
++    private _yjNative = false;
++    private _yjPrevious = -1;
++    private _yjSamples = 0;
++    private _yjSlow = 0;
++    private _yjBusy = 0;
++    private _yjEarliest = 0;
++
++    private _yjResetWindow (): void {
++        this._yjSamples = this._yjSlow = this._yjBusy = 0;
++    }
++
++    private _yjTick30 (): void {
++        const now = performance.now();
++        const gap = now - this._yjPrevious;
++        const valid = this._yjPrevious >= 0 && gap > 0 && gap < 120;
++        this._yjPrevious = now;
++        if (!valid) this._yjResetWindow();
++        if (!this._yjPaired) {
++            this._onTick!();
++            if (!valid || !this._isPlaying || this._targetFrameRate !== 30) return;
++            if (gap >= 40 && gap <= 52) ++this._yjSlow;
++            if (performance.now() - now >= 16) ++this._yjBusy;
++            if (++this._yjSamples < 48) return;
++            // Sparse long frames, startup, normal 30 Hz, and a busy main
++            // thread are not evidence of this particular host-rate issue.
++            if (this._yjSlow < 44 || this._yjBusy > 2) {
++                this._yjNative = true;
++                return;
++            }
++            this._yjResetWindow();
++            this._yjPaired = true;
++            this._yjEarliest = now + 25;
++            minigame.setPreferredFramesPerSecond(60);
++            return;
++        }
++        // Stop the experiment if the host does not honour the higher rate.
++        // Do not halve an already slow stream or repeatedly switch caps.
++        if (valid) {
++            if (gap < 12 || gap > 23) ++this._yjSlow;
++            if (++this._yjSamples === 24) {
++                if (this._yjSlow > 6) {
++                    this._yjPaired = false;
++                    this._yjNative = true;
++                    minigame.setPreferredFramesPerSecond(30);
++                }
++                this._yjResetWindow();
++            }
++        }
++        if (valid && now < this._yjEarliest) return;
++        // Limit drift on fast hosts. After a stall, discard missed slots.
++        this._yjEarliest = valid ? Math.max(now + 25, this._yjEarliest + 1000 / 30) : now + 25;
++        this._onTick!();
++    }
++
+     constructor () {
+         this._updateCallback = (): void => {
+-            if (this._isPlaying) {
+-                this._rafHandle = requestAnimationFrame(this._updateCallback);
+-            }
++            if (!this._isPlaying) return;
++            this._rafHandle = requestAnimationFrame(this._updateCallback);
+             if (this._onTick) {
+-                this._onTick();
++                if (this._targetFrameRate === 30 && !this._yjNative) this._yjTick30();
++                else this._onTick();
+             }
+         };
+     }
+@@ -51,7 +109,7 @@
+         if (this._targetFrameRate !== val) {
+             assertIsTrue(val > 0);
+             this._targetFrameRate = val;
+-            minigame.setPreferredFramesPerSecond(this._targetFrameRate);
++            if (!this._yjPaired || val !== 60) minigame.setPreferredFramesPerSecond(val);
+             if (this._isPlaying) {
+                 this.stop();
+                 this.start();
+@@ -78,7 +136,11 @@
+         cancelAnimationFrame(this._rafHandle);
+         this._rafHandle = 0;
+         this._isPlaying = false;
++        if (this._yjPaired && this._targetFrameRate === 30) minigame.setPreferredFramesPerSecond(30);
++        this._yjPrevious = -1;
++        this._yjPaired = this._yjNative = false;
++        this._yjResetWindow();
+     }
+ }
+
+ checkPalIntegrity<typeof import('pal/pacer')>(withImpl<typeof import('./pacer-minigame')>());

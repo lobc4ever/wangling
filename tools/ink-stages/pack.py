@@ -106,6 +106,13 @@ def main(project, dst, flags):
         html = html.replace('Cocos Creator | courtyard', '雁津关 · 山河卷 | 1–5 换景 · R 转镜 · Q 画质')
         page.write_text(html, encoding='utf8')
     assert total <= 30_000_000 and max(sizes.values()) <= 4_000_000 and sizes[NAME] <= 2_800_000
+    if read(project/'package.json')['version'] == '0.10.0-rc.3':
+        assert total <= 27_000_000 and sizes['main'] <= 3_000_000
+        for folder in ('WeChat', 'Web'):
+            engine = (dst/folder/'cocos-js/cc.js').read_bytes()
+            if (b'yjUniformData' not in engine or (b'_lastRafStamp' in engine) != (folder == 'Web')
+                    or (b'_yjPaired' in engine) != (folder == 'WeChat')):
+                raise ValueError(f'{folder}: expected isolated 3.8.7 engine. See tools/creator387/prepare.py')
     report = dict(stages=rows, bytes=sizes, total=total, rc1=BASE, delta=delta,
                   extraOutsideNative=delta-sizes[NAME], headroom=30_000_000-total, method='local directory bytes')
     budget = read(dst/'budget.json')

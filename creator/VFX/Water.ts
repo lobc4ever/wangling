@@ -26,9 +26,9 @@ export const MAX_PARCELS = 4360;
 
 // Phase and pigment vary by particle, but not by pose or by time. Compute
 // their harmonics once per LOD, shared by every view of SJ08.
-const SEED_SIZE = 13;
+const SEED_SIZE = 16;
 const SEEDS = WATER_STEPS.map((n) => {
-    const a = new Float32Array(n * STREAMS.length * SEED_SIZE);
+    const a = new Float64Array(n * STREAMS.length * SEED_SIZE);
     for (let j = 0; j < STREAMS.length; j++)
         for (let k = 0; k < n; k++) {
             const at = (n * j + k) * SEED_SIZE,
@@ -58,9 +58,27 @@ const SEEDS = WATER_STEPS.map((n) => {
             a[at + 10] = cos(seed * 16 + phi);
             a[at + 11] = 0.07 + 0.23 * sin(seed * 17) ** 4;
             a[at + 12] = 0.006 + 0.016 * sin(seed * 11 + phi) ** 6;
+            // Preserve the original single-precision seeds, including their phase.
+            for (let i = 0; i < 13; i++) a[at + i] = Math.fround(a[at + i]);
+            const phaseBeat = phi - a[at] * TAU * (j >= 4 && j <= 7 ? 1 : 2);
+            a[at + 13] = phaseBeat;
+            a[at + 14] = sin(phaseBeat + 0.9);
+            a[at + 15] = cos(phaseBeat);
         }
     return a;
 });
+
+const DROP_SEEDS = new Float64Array(NS * 4 * 4);
+for (let i = 0; i < NS; i++) {
+    for (let k = 0; k < 4; k++) {
+        const seed = i * 7.11 + k * 57.29, at = (i * 4 + k) * 4;
+        DROP_SEEDS[at] = seed;
+        DROP_SEEDS[at + 1] = 0.12 + 0.19 * sin(seed) ** 2;
+        DROP_SEEDS[at + 2] = 0.21 + 0.34 * cos(seed);
+        DROP_SEEDS[at + 3] = k > 0 ? 0.008 + 0.015 * cos(seed) ** 8 :
+            (i < 16 ? 0.03 : 0.022) + 0.017 * cos(seed) ** 2;
+    }
+}
 
 export class HeroPose {
     readonly root = new Frame();
@@ -200,7 +218,6 @@ export class Water {
     private readonly tmp = new V();
     private readonly tmp2 = new V();
     private readonly tmp3 = new V();
-    private readonly tmp4 = new V();
     private readonly anchor = new V();
     private readonly pos = new V();
     private readonly dir = new V();
@@ -216,7 +233,21 @@ export class Water {
         readonly batch: Batch,
         private readonly ink: Batch,
         private readonly view: View,
-    ) {}
+    ) {
+        // Every field parcel, including slash droplets, is one independent quad.
+        // Topology and UVs are constant across all LODs, even at birth seams.
+        if (batch.capacity < 4 * MAX_PARCELS || batch.indices16.length < 6 * MAX_PARCELS)
+            throw Error('Insufficient SJ08 field capacity');
+        for (let i = 0; i < MAX_PARCELS; i++) {
+            for (let j = 0; j < 4; j++) {
+                batch.uvs[i * 8 + j * 2] = j & 2 ? 1 : -1;
+                batch.uvs[i * 8 + j * 2 + 1] = j & 1 ? 1 : -1;
+            }
+            batch.vertices += 4;
+            batch.span();
+        }
+        batch.reset();
+    }
     reset() {
         this.history.reset();
         this.clear();
@@ -282,7 +313,10 @@ export class Water {
         const clock = this.seconds * PI,
             phi = j * 2.39996,
             wave = clock + phi,
-            force = 0.85 + 0.15 * cos(wave * 2);
+            force = 0.85 + 0.15 * cos(wave * 2),
+            waveSin = sin(wave),
+            depth = anchor.dot(this.view.forward),
+            space = 1 - 0.39 * this.roll;
         const spill = h.surge * (0.85 + 0.15 * s),
             seeds = SEEDS[this.lod];
         for (let k = 0; k < n; k++) {
@@ -290,12 +324,11 @@ export class Water {
                 drop = lane === 3,
                 l = lane === 1 ? -1 : lane === 2 ? 1 : 0;
             const at = (j * n + k) * SEED_SIZE,
-                phase = seeds[at],
-                seed = phase * TAU;
+                phase = seeds[at];
             const age = fract(this.seconds / life + phase),
                 drift = age * (1 + 0.11 * l),
                 q = TAU * drift;
-            const beat = phi - seed * (life === 1 ? 2 : 1),
+            const beat = seeds[at + 13],
                 amp = seeds[at + 1];
             const arc = sin(PI * age),
                 launch = wave - PI * age * life;
@@ -334,7 +367,7 @@ export class Water {
             } else if (isHand) {
                 x = s * (0.058 + 0.135 * arc + 0.071 * age);
                 y = 0.065 * sin(0.76 * q + wave) - 0.21 * age + 0.156 * arc + 0.075 * age * cos(launch);
-                z = 0.036 * sin(wave) + s * (0.33 * age - 0.08 * sin(q)) * (1 - 0.73 * moving);
+                z = 0.036 * waveSin + s * (0.33 * age - 0.08 * sin(q)) * (1 - 0.73 * moving);
             } else if (foot) {
                 x = s * (0.022 + 0.126 * arc + 0.134 * age);
                 y = 0.049 + 0.072 * arc + 0.06 * sin(q - wave) + 0.23 * age - 0.214 * age * h.run;
@@ -352,10 +385,10 @@ export class Water {
                 (1 + 0.15 * spill) *
                 (high ? 0.91 + 0.27 * swell : 0.63 + 0.58 * swell) *
                 (1 - 0.19 * moving);
-            const off = width * (l * (0.58 + 0.35 * cos(beat + q)) + seeds[at + 3] + 0.08 * sin(beat * 3 - q));
-            y += off + 0.03 * arc * sin(beat + 0.9) + 0.026 * age * sin(q * 1.6 + wave);
+            const off = width * ((l ? l * (0.58 + 0.35 * cos(beat + q)) : 0) + seeds[at + 3] + 0.08 * sin(beat * 3 - q));
+            y += off + 0.03 * arc * seeds[at + 14] + 0.026 * age * sin(q * 1.6 + wave);
             x += s * off * 0.65;
-            z += off * cos(q) + 0.043 * age * cos(beat);
+            z += off * cos(q) + 0.043 * age * seeds[at + 15];
             if (drop) {
                 const rand = seeds[at + 8],
                     hop = age * (0.105 + 0.132 * rand);
@@ -363,16 +396,12 @@ export class Water {
                 y += hop * (1.4 - 1.14 * age) - 0.12 * age ** 2 + 0.062 * rand;
                 z += hop * seeds[at + 10];
             }
-            const twist =
-                (major ? 1 : 0) *
-                s *
-                smooth(age, 0.43, 0.99) *
-                (3.8 + 0.7 * sin(launch + phi)) *
-                (1 - 0.49 * moving);
-            const rad = (crest ? 0.135 : 0.144) * smooth(age, 0.39, 0.72);
-            y += rad * (cos(twist) - 1) * 0.8;
-            z += rad * sin(twist);
-            const space = 1 - 0.39 * this.roll;
+            if (major && age > 0.43) {
+                const twist = s * smooth(age, 0.43, 0.99) * (3.8 + 0.7 * sin(launch + phi)) * (1 - 0.49 * moving);
+                const rad = (crest ? 0.135 : 0.144) * smooth(age, 0.39, 0.72);
+                y += rad * (cos(twist) - 1) * 0.8;
+                z += rad * sin(twist);
+            }
             const pos = this.pos
                 .copy(anchor)
                 .add(delta)
@@ -385,9 +414,9 @@ export class Water {
                 pos.add(h.front, a * cos(3 * age * TAU + wave));
             }
             const taper = smooth(age, 0, 0.12) * (1 - smooth(age, 0.68, 1));
-            const front = smooth(pos.dot(this.view.forward) - anchor.dot(this.view.forward), 0.09, 0.52);
+            const front = smooth(pos.dot(this.view.forward) - depth, 0.09, 0.52);
             const power = crest
-                ? 0.87 + 0.21 * sin(wave)
+                ? 0.87 + 0.21 * waveSin
                 : high
                   ? 0.72
                   : isHand
@@ -444,18 +473,19 @@ export class Water {
             const dir = pose.joints[SITES[j]].axis(this.dir, SITES[j + 4], SITES[j + 5], SITES[j + 6]).unit();
             const near = smooth(dir.dot(this.view.forward), 0.16, 0.88);
             for (let k = 0; k < 1 << this.lod; k++) {
-                const seed = i * 7.11 + k * 57.29,
+                const offset = (i * 4 + k) * 4,
+                    seed = DROP_SEEDS[offset],
                     age = fract(this.seconds * (1.5 + 0.5 * (k % 2)) + seed),
                     rise = sin(PI * age);
                 const delta = h.lag(this.delta, i, 0.37 * age, 0.48);
-                const out = (0.12 + 0.19 * sin(seed) ** 2) * age * (1 + 0.55 * h.surge);
+                const out = DROP_SEEDS[offset + 1] * age * (1 + 0.55 * h.surge);
                 const p = this.pos
                     .copy(anchor)
                     .add(delta)
                     .add(dir, out)
                     .add(h.right, 0.12 * age * cos(clock + seed))
                     .add(h.front, 0.13 * age * sin(clock + seed) - this.impact * age * 0.44);
-                p.y += age * (0.21 + 0.34 * cos(seed)) - 0.46 * age * age;
+                p.y += age * DROP_SEEDS[offset + 2] - 0.46 * age * age;
                 const brim = i < 16;
                 const density =
                     (k > 0 || brim ? 0.43 : 0.17) *
@@ -466,8 +496,7 @@ export class Water {
                 this.put(
                     p,
                     dir,
-                    (k > 0 ? 0.008 + 0.015 * cos(seed) ** 8 : (brim ? 0.03 : 0.022) + 0.017 * cos(seed) ** 2) *
-                        (0.65 + 0.35 * rise),
+                    DROP_SEEDS[offset + 3] * (0.65 + 0.35 * rise),
                     density,
                     0.86,
                     0.17,
@@ -484,12 +513,15 @@ export class Water {
         if (this.count + n * (this.lod ? 8 : 4) > MAX_PARCELS) throw Error('SJ08 edge pool exhausted');
         const root = h.lag(this.tmp, 108, 0.038, 1),
             tip = h.lag(this.tmp2, 109, 0.038, 1);
-        for (let strand = 0; strand < 2; strand++)
-            for (let lane = 0; lane < (this.lod ? 4 : 2); lane++) {
-                const offset = this.count;
+        const lanes = this.lod ? 4 : 2;
+        for (let strand = 0; strand < 2; strand++) {
+            // The three continuous lanes share the profile, drift and flow
+            // harmonics. Evaluate once at each u, keeping the original draw order.
+            const start = this.count;
+            for (let sample = 0; sample < (this.lod ? 2 : 1); sample++) {
+                const drop = sample === 1;
                 for (let j = 0; j < n; j++) {
-                    const drop = lane === 3,
-                        t = drop ? fract(this.seconds * 1.5 + j * 0.618) : (j + 0.5) / n,
+                    const t = drop ? fract(this.seconds * 1.5 + j * 0.618) : (j + 0.5) / n,
                         age = drop ? t : 0;
                     const u = drop ? clamp(0.055 + 0.78 * fract(j * 0.73205) + 0.2 * age) : t;
                     const turn = TAU * u * TURNS[strand] - clock + 2.04 * strand;
@@ -504,66 +536,64 @@ export class Water {
                         0.84 * sin(7 * u + 1.4 * strand - 0.51 * sin(clock)) +
                         0.49 * cos(15 * u + 1.8 * strand - clock) +
                         0.16 * sin(23 * u + clock);
-                    const side = lane === 1 ? 1 : lane === 2 ? -1 : 0,
-                        a = twist + side * (0.26 + 0.17 * cos(16 * u - clock));
-                    const span = sin(u * PI) ** 0.47;
-                    const radius =
-                        0.068 +
-                        span * (0.027 + 0.102 * swell) +
-                        0.013 * sin(a * 2 + 0.39) +
-                        0.024 * sin(24 * u - 2 * clock + 3 * strand);
-                    const r = radius + 0.024 * side + age * (0.035 + 0.072 * cos(j * 5.9) ** 2);
-                    const p = edgeAt(this.pos, u);
-                    bone.point(
-                        p,
-                        p.x + r * cos(a),
-                        p.y + r * sin(a),
-                        p.z + 0.043 * sin(17 * u - clock + 2 * strand) * sin(PI * u) + 0.09 * age,
-                    );
-                    const drift = this.delta.mix(root, tip, u),
-                        speed = smooth(drift.length(), 0.05, 0.8);
-                    p.add(
-                        drift,
-                        drop ? age * (0.45 + 0.4 * sin(7 * j) ** 2) : (0.015 + 0.068 * max(0, side)) * span,
-                    );
-                    if (drop) p.y += 0.13 * age - 0.31 * age * age;
-                    const w = (strand ? 0.073 : 0.092) * (0.22 + 0.92 * swell ** 1.38) * (0.31 + 0.69 * span);
-                    const size = drop
-                        ? (0.005 + 0.014 * sin(j * 5) ** 6) * (0.71 + 0.29 * speed)
-                        : w * (lane === 0 ? 0.91 : lane === 1 ? 1.33 : 0.59);
-                    const amount = drop
-                        ? (0.28 + 0.21 * speed) * sin(PI * age) ** 2
-                        : (lane === 0 ? 0.2 : lane === 1 ? 0.074 : 0.085) *
-                          span *
-                          (0.065 + 1.22 * smooth(swell, 0.11, 0.85)) *
-                          (strand ? 0.58 + 0.24 * sin(13 * u + 2 * clock) : 1) *
-                          (this.lod === 2 ? 1 : this.lod ? 1.58 : 2.6);
-                    const id = this.count++,
-                        k = id * 6,
-                        data = this.paint;
-                    data[k] = size * (this.lod ? 1 : 1.16);
-                    data[k + 1] = amount * smooth(p.y - this.floorY, -0.035, 0.041);
-                    data[k + 2] = drop
-                        ? 0.88
-                        : lane === 0
-                          ? (strand ? 0.58 : 0.76) + 0.16 * sin(3 * turn)
-                          : lane === 1
-                            ? 0.23
-                            : 0.078;
-                    data[k + 3] = lane === 2 ? 0.92 : 0.08;
-                    data[k + 4] = u;
-                    data[k + 5] = drop ? 0.46 : 1.07;
-                    p.y = max(this.floorY + 0.024, p.y);
-                    p.save(this.sites, id * 3);
+                    const arc = sin(u * PI), span = arc ** 0.47;
+                    const width = drop ? 0 : (strand ? 0.073 : 0.092) * (0.22 + 0.92 * swell ** 1.38) * (0.31 + 0.69 * span);
+                    const offset = drop ? 0 : 0.26 + 0.17 * cos(16 * u - clock);
+                    const base = 0.068 + span * (0.027 + 0.102 * swell);
+                    const ripple = 0.024 * sin(24 * u - 2 * clock + 3 * strand);
+                    const drift = this.delta.mix(root, tip, u);
+                    const speed = drop ? smooth(drift.length(), 0.05, 0.8) : 0;
+                    const profile = edgeAt(this.tmp3, u);
+                    const z = profile.z + 0.043 * sin(17 * u - clock + 2 * strand) * arc + 0.09 * age;
+                    const power = drop ? 0 : 0.065 + 1.22 * smooth(swell, 0.11, 0.85);
+                    const fade = !drop && strand ? 0.58 + 0.24 * sin(13 * u + 2 * clock) : 1;
+                    const end = drop ? 4 : min(lanes, 3);
+                    for (let lane = drop ? 3 : 0; lane < end; lane++) {
+                        const side = lane === 1 ? 1 : lane === 2 ? -1 : 0,
+                            a = twist + side * offset;
+                        const radius = base + 0.013 * sin(a * 2 + 0.39) + ripple;
+                        const r = radius + 0.024 * side + (drop ? age * (0.035 + 0.072 * cos(j * 5.9) ** 2) : 0);
+                        const p = bone.point(this.pos, profile.x + r * cos(a), profile.y + r * sin(a), z);
+                        p.add(drift, drop ? age * (0.45 + 0.4 * sin(7 * j) ** 2) : (0.015 + 0.068 * max(0, side)) * span);
+                        if (drop) p.y += 0.13 * age - 0.31 * age * age;
+                        const size = drop
+                            ? (0.005 + 0.014 * sin(j * 5) ** 6) * (0.71 + 0.29 * speed)
+                            : width * (lane === 0 ? 0.91 : lane === 1 ? 1.33 : 0.59);
+                        const amount = drop
+                            ? (0.28 + 0.21 * speed) * sin(PI * age) ** 2
+                            : (lane === 0 ? 0.2 : lane === 1 ? 0.074 : 0.085) * span * power * fade *
+                              (this.lod === 2 ? 1 : this.lod ? 1.58 : 2.6);
+                        const id = start + lane * n + j,
+                            k = id * 6,
+                            data = this.paint;
+                        data[k] = size * (this.lod ? 1 : 1.16);
+                        data[k + 1] = amount * smooth(p.y - this.floorY, -0.035, 0.041);
+                        data[k + 2] = drop
+                            ? 0.88
+                            : lane === 0
+                              ? (strand ? 0.58 : 0.76) + 0.16 * sin(3 * turn)
+                              : lane === 1
+                                ? 0.23
+                                : 0.078;
+                        data[k + 3] = lane === 2 ? 0.92 : 0.08;
+                        data[k + 4] = u;
+                        data[k + 5] = drop ? 0.46 : 1.07;
+                        p.y = max(this.floorY + 0.024, p.y);
+                        p.save(this.sites, id * 3);
+                    }
                 }
-                for (let k = offset; k < this.count; k++) {
+            }
+            this.count += lanes * n;
+            for (let offset = start; offset < this.count; offset += n) {
+                for (let k = offset; k < offset + n; k++) {
                     this.dir
-                        .load(this.sites, 3 * min(this.count - 1, k + 1))
+                        .load(this.sites, 3 * min(offset + n - 1, k + 1))
                         .add(this.tmp3.load(this.sites, 3 * max(offset, k - 1)), -1)
                         .unit()
                         .save(this.axes, k * 3);
                 }
             }
+        }
     }
     private mist(pose: HeroPose) {
         const h = this.history,
@@ -651,8 +681,9 @@ export class Water {
         const g = this.batch,
             right = this.view.right,
             up = this.view.up;
-        const a = this.paint,
-            tmp = this.tmp4;
+        const a = this.paint, xyz = g.positions, nrm = g.normals, rgba = g.colors;
+        g.vertices = this.count * 4;
+        g.elements = this.count * 6;
         for (let i = 0; i < this.count; i++) {
             const k = i * 6,
                 p = this.pos.load(this.sites, 3 * i),
@@ -671,23 +702,19 @@ export class Water {
                 const dot = (vx * u + vy * v) * stretch;
                 const x = (u + dot * vx) * radius,
                     y = (v + dot * vy) * radius;
-                tmp.copy(p).add(right, x).add(up, y);
-                g.raw(
-                    tmp.x,
-                    tmp.y,
-                    tmp.z,
-                    0.5 + (bx + x) / FIELD_METRES,
-                    0.5 + (by + y) / FIELD_METRES,
-                    tmp.y - this.floorY,
-                    u,
-                    v,
-                    a[k + 1],
-                    a[k + 2],
-                    a[k + 3],
-                    a[k + 4],
-                );
+                const dst = i * 12 + j * 3, colour = i * 16 + j * 4;
+                const height = p.y + right.y * x + up.y * y;
+                xyz[dst] = p.x + right.x * x + up.x * y;
+                xyz[dst + 1] = height;
+                xyz[dst + 2] = p.z + right.z * x + up.z * y;
+                nrm[dst] = 0.5 + (bx + x) / FIELD_METRES;
+                nrm[dst + 1] = 0.5 + (by + y) / FIELD_METRES;
+                nrm[dst + 2] = height - this.floorY;
+                rgba[colour] = a[k + 1];
+                rgba[colour + 1] = a[k + 2];
+                rgba[colour + 2] = a[k + 3];
+                rgba[colour + 3] = a[k + 4];
             }
-            g.span();
         }
     }
 }

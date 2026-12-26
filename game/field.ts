@@ -11,9 +11,9 @@ const PREVIEW_AHEAD = 2.4;
 // Vertical FOV and depression in degrees. Distance is measured along the
 // optical axis to the focus on Y=0. Keep the hero below the centre reticle.
 export const BATTLE_LENS = {
-  elevation: 38, fov: 44, distance: 17, near: 0.3, far: 160,
+  elevation: 26, fov: 44, distance: 19.5, near: 0.3, far: 160,
 } as const;
-export const AHEAD = 1.55;
+export const AHEAD = 3.3;
 const pitch = BATTLE_LENS.elevation * Math.PI / 180;
 const sinPitch = Math.sin(pitch), cosPitch = Math.cos(pitch);
 const focal = HEIGHT / (2 * Math.tan(BATTLE_LENS.fov * Math.PI / 360));
@@ -50,8 +50,8 @@ export class FollowCamera {
   get right(): Point { return { x: Math.cos(this.yaw), z: -Math.sin(this.yaw) }; }
   get back(): Point { return { x: Math.sin(this.yaw), z: Math.cos(this.yaw) }; }
 
-  // The Creator host opts in per run, including a restored save. The separate
-  // preview renderer still owns an OrthographicCamera and screen-space rig.
+  // Both renderers opt in per run, including a restored save. Retain the
+  // orthographic projection for the legacy animation and comparison tools.
   useBattleLens() {
     if (this.perspective) return;
     this.perspective = true;

@@ -1,13 +1,13 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { CourtyardRun } from '../../game/controls.ts';
-import { ELEVATION, HEIGHT, METRE, WIDTH } from '../../game/field.ts';
+import { AHEAD, BATTLE_LENS, HEIGHT, WIDTH } from '../../game/field.ts';
 import type { Point } from '../../game/field.ts';
 import { modelWash, presentation, Wayfarer } from '../../game/wayfarer.ts';
 import { trailingInk } from '../../game/brush.ts';
 import { Wake,stamps } from '../../game/wake.ts';
 import { InkParticles } from '../../game/ink-particles.ts';
-import { groundArt, sheet } from '../../game/terrain.ts';
+import { Landscape } from './landscape.ts';
 import { landscape } from '../../game/scenery.ts';
 import { atlasMotion, castOnScreen } from '../../game/pose.ts';
 import type { Pose } from '../../game/pose.ts';
@@ -84,8 +84,8 @@ function pose(unit: Unit, point: Point, facing: Point, m: Pose) {
 
 export async function makeWorld(canvas: HTMLCanvasElement) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: false });
-  renderer.setClearColor(sheet.mist);
-  const scene = new T.Scene(), terrain = new T.Scene();
+  renderer.setClearColor(0xdfe4dd);
+  const scene = new T.Scene(), terrain = new Landscape();
   const paper = document.createElement('canvas');
   paper.width = WIDTH*2; paper.height = HEIGHT*2;
   const ctx = paper.getContext('2d')!;
@@ -98,16 +98,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
   lens.position.z = 1;
   layer.add(new T.Mesh(new T.PlaneGeometry(2,2),new T.MeshBasicMaterial({map:washMap,transparent:true})));
   renderer.autoClear = false;
-  const camera = new T.OrthographicCamera(-WIDTH / METRE / 2, WIDTH / METRE / 2, HEIGHT / METRE / 2, -HEIGHT / METRE / 2, 0.03, 130);
-  const terrainCanvas=document.createElement('canvas');
-  const map=new T.CanvasTexture(terrainCanvas);
-  map.colorSpace=T.SRGBColorSpace;
-  map.generateMipmaps=false;
-  map.minFilter=T.LinearFilter;
-  const surface=new T.Mesh(new T.PlaneGeometry(sheet.width,sheet.height),new T.MeshBasicMaterial({map}));
-  surface.rotation.x=-Math.PI/2;
-  surface.position.z=sheet.z;
-  terrain.add(surface);
+  const camera = new T.PerspectiveCamera(BATTLE_LENS.fov, WIDTH / HEIGHT, BATTLE_LENS.near, BATTLE_LENS.far);
   const models: Record<ClassicEnemy, T.Group> = {
     soldier: placeholder(), spear: placeholder('spear'), general: placeholder('general'),
   };
@@ -130,8 +121,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
   }
   const scale = source === 'v2.2.0' ? { soldier: 0.79, spear: 1.063, general: 1.02 }
     : { soldier: 0.79, spear: 1.22, general: 1.63 };
-  let visibleGround = '';
-  const hero = new Wayfarer(), player = new T.Group(), bloom=new T.Group();
+  const hero = new Wayfarer(true), player = new T.Group(), bloom=new T.Group();
   const particles = new InkParticles();
   const wake=new Wake(), band=new T.BufferGeometry();
   const xyz=new T.BufferAttribute(wake.positions,3).setUsage(T.DynamicDrawUsage);
@@ -204,17 +194,15 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
         }
       }
       const b = run.battle;
-      if (visibleGround !== b.stage.model) {
-        visibleGround=b.stage.model;
-        groundArt(terrainCanvas,b.stage);
-        map.needsUpdate=true;
-      }
-      const back = run.camera.back;
-      const focus = run.camera.focus;
-      camera.position.set(focus.x + back.x * Math.cos(ELEVATION) * 38,
-        Math.sin(ELEVATION) * 38, focus.z + back.z * Math.cos(ELEVATION) * 38);
+      run.camera.useBattleLens();
+      const { eye, back, focus } = run.camera;
+      terrain.prepare(b.stage);
+      terrain.frame.set(focus.x + back.x*AHEAD, focus.z + back.z*AHEAD, back.x, back.z);
+      terrain.weather.y = run.reducedEffects || run.ink === 'off' ? 0 : run.ink === 'high' ? 2 : 1;
+      terrain.weather.z = (b.ms % 60000) * .001;
+      camera.position.set(eye.x, eye.y, eye.z);
       camera.lookAt(focus.x, 0, focus.z);
-      const view=presentation(b.player,run.camera.yaw);
+      const view=presentation(b.player,run.camera.yaw,true);
       const body=view.parts(hero.sample(b,run.swipe,run.camera.yaw));
       const front=view.front(body);
       drawParts(player,front);
@@ -276,7 +264,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       trailingInk(paint,run,hero.history);
       washMap.needsUpdate = true;
       renderer.clear();
-      renderer.render(terrain,camera);
+      renderer.render(terrain.scene,camera);
       renderer.clearDepth();
       renderer.render(layer,lens);
       renderer.clearDepth();

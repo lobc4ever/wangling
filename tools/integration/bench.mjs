@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {build} from './build-label.mjs';
 
 export async function run({page,capture,output,browser,stats}) {
   for (const quality of ['high','medium','low']) {
@@ -23,7 +24,7 @@ export async function run({page,capture,output,browser,stats}) {
     },quality);
     await page.waitForFunction(q=>entry.stage.vfx.quality===q && entry.stage.units.size===24,quality);
     await capture('bench-'+quality);
-    const result=await page.evaluate(async quality=>{
+    const result=await page.evaluate(async ({quality,build})=>{
       const {run,telemetry}=entry;
       const tap=()=>{const p={x:228,y:367};run.press(1,p);run.release(1,p);};
       let pending=false;
@@ -34,7 +35,7 @@ export async function run({page,capture,output,browser,stats}) {
       telemetry.enable(entry.launchAt);
       telemetry.markFirstScreen();
       try {
-        const sample=await telemetry.runStandard({fps:60,quality,build:'v0.10.0-rc.3',source:'web'},{
+        const sample=await telemetry.runStandard({fps:60,quality,build,source:'web'},{
           prepare(){crowd();},
           visibleEnemies(){
             let count=0;
@@ -54,7 +55,7 @@ export async function run({page,capture,output,browser,stats}) {
         cc.director.off(cc.Director.EVENT_AFTER_DRAW,trigger);
         telemetry.disable();
       }
-    },quality);
+    },{quality,build});
     await output('bench-'+quality+'.json',{...result,browser:browser.version(),renderer:stats.renderer,viewport:[360,640]});
     console.log(quality,result.valid,result.frames,result.action,result.longFrames,result.rendering);
     assert.ok(result.valid,'Invalid stress run '+quality);

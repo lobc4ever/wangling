@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>雁津关 · 山河五景</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#dae0d6;color:#f7f3df;font:14px "Microsoft YaHei",system-ui,sans-serif}
+canvas{width:100vw;height:100dvh;display:block;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+header,footer,nav,.tools{display:flex;align-items:center}
+header,footer{position:fixed;left:0;right:0;padding:0 clamp(12px,3vw,58px);justify-content:space-between;gap:12px;pointer-events:none}
+header{top:0;padding-top:max(18px,env(safe-area-inset-top));padding-bottom:64px;background:linear-gradient(#132724b5,transparent)}
+footer{bottom:0;padding-bottom:max(26px,env(safe-area-inset-bottom));padding-top:76px;background:linear-gradient(transparent,#111f1ef5)}
+header>div:first-child{display:flex;gap:14px;align-items:center}
+.seal{background:#a73725;color:#fbe7bb;font:bold 17px SimSun,serif;writing-mode:vertical-rl;letter-spacing:.17em;padding:7px 4px 4px;box-shadow:inset 0 0 0 2px #aa3829,inset 0 0 0 3px #e1bb88}
+h1{margin:0;font:600 clamp(21px,2.2vw,35px) STKaiti,KaiTi,serif;letter-spacing:.16em;text-shadow:1px 2px 8px #15251f}
+small{font:12px system-ui,sans-serif;letter-spacing:.06em;text-shadow:0 1px 3px #162822}
+#stats{font-variant-numeric:tabular-nums}
+.tools,nav{pointer-events:auto;gap:6px}
+button{border:1px solid #eddcb552;border-radius:3px;padding:0 17px;height:44px;background:#122624bc;color:inherit;cursor:pointer;font:inherit;letter-spacing:.06em}
+button:hover,button:focus-visible{background:#203834;color:#ffe5a8}
+button[aria-pressed=true]{background:#f0e3c3;color:#1d302f;border-color:#fff0c9}
+nav button{font:600 17px STKaiti,KaiTi,serif}
+nav span{font:12px Georgia,serif;margin-right:7px;color:#d9b981}
+nav button[aria-pressed=true] span{color:#963420}
+.touch{display:none}
+@media(max-width:930px){footer{flex-direction:column-reverse;gap:12px}nav{width:100%;justify-content:center}nav button{font-size:15px;padding:0 10px}}
+@media(max-width:650px){
+  header{align-items:flex-start;padding-top:max(15px,env(safe-area-inset-top))}
+  header>div:first-child{gap:9px}
+  #stats{font-size:10px;letter-spacing:0}
+  .tools{gap:3px}
+  button{padding:0 8px;font-size:12px}
+  nav{gap:4px}
+  nav span{display:block;margin:0 0 4px}
+  nav button{flex:1;font-size:clamp(11px,3.3vw,15px);height:55px;padding:0;letter-spacing:0}
+  small.desktop,.seal{display:none}
+  .touch{display:block}
+}
+</style>
+<canvas aria-label="五景三维模型，可拖动旋转"></canvas>
+<header>
+  <div><b class="seal">雁津</b><div><h1 id="title">山河五景</h1><small id="stats" aria-live="polite"></small></div></div>
+  <div class="tools">
+    <button id="detail" title="聚焦地标，重置视角">近景</button>
+    <button id="wide" title="查看场地全貌">全景</button>
+    <button id="wire" aria-pressed="false" title="切换线框 W">线框</button>
+  </div>
+</header>
+<footer>
+  <nav aria-label="选择场景"></nav>
+  <small class="desktop">拖动旋转　右键平移　滚轮缩放</small>
+  <small class="touch">单指旋转　双指缩放或平移</small>
+</footer>
+<script id="app"></script>
+</html>

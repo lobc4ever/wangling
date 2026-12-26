@@ -7,12 +7,18 @@ import {spawnSync} from 'node:child_process';
 import {clocks} from './clocks.mjs';
 import {run} from './phone.mjs';
 import {checkResume} from './resume-check.mjs';
+import {build,hasAdaptivePacer} from './build-label.mjs';
+assert.equal(hasAdaptivePacer(build),true);
+assert.equal(hasAdaptivePacer('v0.10.0-rc.3'),true);
+assert.equal(hasAdaptivePacer('v0.10.0-rc.2'),false);
+assert.equal(hasAdaptivePacer('v0.11.0-rc.1'),false);
+assert.throws(()=>hasAdaptivePacer('v0.invalid'));
 const sandbox=mkdtempSync(join(tmpdir(),'mut260-test-'));
 try{
   const summary=host=>({
     meta:{host,mode:'all',engine:'3.8.7',envVersion:host==='trial'?'trial':'develop',debug:false,operatorRemote:host==='remote',
       model:'fixture',os:'mock',wechat:'mock',library:'mock',webgl:'mock',dpr:2,viewport:[360,640],
-      build:'v0.10.0-rc.3',adaptive30:true,platform:'android'},
+      build,adaptive30:true,platform:'android'},
     events:[],
     clocks:[30,60].flatMap(fps=>['hall','high','medium','low','off'].map(quality=>({
       fps,quality,valid:true,raf:18,pacer:18,afterDraw:18,gpu:null,gpuN:0,cpu:4,actual:fps,draws:300,maxGap:20,

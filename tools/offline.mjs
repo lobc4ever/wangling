@@ -4,7 +4,7 @@ import {build} from 'esbuild';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 const {outputFiles}=await build({
   entryPoints:['preview/src/main.ts'],tsconfig:'tsconfig.json',bundle:true,format:'iife',write:false,target:'es2022',
-  minify:true,legalComments:'inline',
+  loader:{'.effect':'text'},minify:true,legalComments:'inline',
 });
 const html=(await readFile('preview/index.html','utf8')).replaceAll('\r','');
 const license=await readFile('node_modules/three/LICENSE','utf8');

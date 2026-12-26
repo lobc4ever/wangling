@@ -10,8 +10,8 @@ CCEffect %{
         scrollMap: { value: white }
         bounds: { value: [-9, -22, 9, 11] }
         frame: { value: [0, 0, 0, 1] }
-        bank: { value: [4, 0.3, 0, 0] }
-        pitch: { value: [0.7, 0.7, 1, 0] }
+        sunMask: { value: black }
+        weather: { value: [1, 0, 0, 64] }
   - name: rain
     passes:
     - vert: rain-vs:vert
@@ -27,8 +27,7 @@ CCProgram mountain-uniforms %{
   uniform Landscape {
     vec4 bounds;
     vec4 frame;
-    vec4 bank;
-    vec4 pitch;
+    vec4 weather;
   };
 }%
 
@@ -39,38 +38,15 @@ CCProgram landscape-vs %{
   in vec3 a_position;
   in vec3 a_normal;
   out mediump vec3 v_ink;
-  out highp vec2 v_pos;
-  out highp vec3 v_clip;
+  out highp vec3 v_pos;
   vec4 vert () {
     vec3 p = a_position;
     v_ink = a_normal;
-    vec2 back = frame.zw;
-    vec2 right = vec2(back.y, -back.x);
-    v_pos = p.xz + p.y * vec2(0.25,0.79);
-    // 1 = the modelled far bank, 2 = a curved silk scroll behind it.
-    if (a_normal.x > 0.5 && a_normal.x < 2.5) {
-      float side = p.x + bank.z;
-      if (a_normal.x > 1.5) {
-        v_pos = vec2(p.x / 36.8 + 0.5, 1.0 - p.y);
-        float rise = p.y * 19.62;
-        p.z = 0.38 * p.x * p.x / 324.0 - rise * pitch.x - 0.45;
-        p.y = rise * pitch.y;
-        side = p.x + bank.z * 0.34;
-      }
-      p.xz = frame.xy + right * (side * bank.y) + back * (p.z * bank.y - bank.x);
-      p.y *= bank.y;
-    } else if (a_normal.x > 2.5 && a_normal.x < 3.5) {
-      // Lower tall, camera-side branches to protect the centre of play.
-      float front = dot(p.xz - frame.xy, back);
-      p.y *= 1.0 - 0.87 * smoothstep(1.0, 5.5, front);
-      // Approach the distant bank smoothly; tips must not emerge above
-      // the painted ridge if the camera is looking along the boundary.
-      float room = max(0.0, (bank.x + front) * pitch.x / pitch.y);
-      p.y *= room / (max(p.y,0.0) + room + 0.001);
+    if (weather.y > 0.0 && a_normal.x > 8.5) {
+      p.z += 0.19 * a_normal.z * sin(p.x * 3.8 + p.y * 2.7 + weather.z * 4.0);
     }
-    vec4 clip = cc_matViewProj * vec4(p,1.0);
-    v_clip = clip.xyw;
-    return clip;
+    v_pos = p;
+    return cc_matViewProj * vec4(p,1.0);
   }
 }%
 
@@ -78,90 +54,112 @@ CCProgram landscape-fs %{
   precision highp float;
   #include <mountain-uniforms>
   uniform sampler2D scrollMap;
+  uniform sampler2D sunMask;
   in mediump vec3 v_ink;
-  in highp vec2 v_pos;
-  in highp vec3 v_clip;
+  in highp vec3 v_pos;
   float fibre(vec2 p) {
     vec3 q = fract(p.xyx * vec3(0.1031,0.1030,0.0973));
     q += dot(q, q.yzx + 33.33);
     return fract((q.x + q.y) * q.z) - 0.5;
   }
-  float shadow(vec2 p, vec2 centre, vec2 radius) {
-    vec2 q = (p-centre)/radius;
-    return max(0.0,1.0-dot(q,q));
-  }
-  float contact(vec2 p) {
-    vec2 s = vec2(abs(p.x),p.y);
-    if (pitch.z == 1.0) {
-      float a = shadow(p,vec2(-15.0,3.4),vec2(5.7,5.7));
-      float b = shadow(vec2(p.x-0.40*p.y,p.y),vec2(10.3,4.0),vec2(4.9,8.2));
-      return max(max(a,b),shadow(p,vec2(15.,4.),vec2(4.6,3.8)));
-    }
-    if (pitch.z == 2.0) return max(shadow(s,vec2(11.6,3.2),vec2(7.,5.5)),
-                                  0.64*shadow(p,vec2(0.,1.4),vec2(6.9,3.7)));
-    if (pitch.z == 3.0) return max(shadow(s,vec2(8.0,2.0),vec2(5.,4.1)),
-                                  shadow(s,vec2(14.0,4.0),vec2(5.6,4.1)));
-    if (pitch.z == 4.0) return shadow(s,vec2(15.,3.1),vec2(6.9,5.8));
-    return max(shadow(p,vec2(0.,3.5),vec2(13.2,4.4)),shadow(s,vec2(13.,1.8),vec2(7.4,4.8)));
+  // Use only a swatch of the original paper. No painted skyline, tree or
+  // screen-space margins. All sampling, including the ink grain, is metric.
+  float paper(vec2 p) {
+    vec2 q = abs(fract(p) - 0.5);
+    return texture(scrollMap,vec2(0.29,0.16) + q * vec2(0.78,0.74)).r;
   }
   vec4 frag () {
-    vec2 screen = v_clip.xy / v_clip.z;
-    float t = (1.0 - screen.y) * 0.5;
-    float paper = pitch.z > 4.5 ? 0.51 : 0.88;
-    float grain = fibre(gl_FragCoord.xy);
-    float tone;
-    if (v_ink.x < 0.5) {
-      vec2 q = (v_pos - bounds.xy) / (bounds.zw - bounds.xy);
-      // Keep the original north/south wash beyond the playable rectangle.
-      vec2 uv = (q - 0.5) * vec2(1.58,1.39) + vec2(0.5,0.47);
-      if (pitch.z == 2.0 || pitch.z == 5.0) uv.x = (q.x - 0.5) * 1.96 + 0.5;
-      if (pitch.z == 4.0 && pitch.w > 0.0) {
-        uv.x += 0.0015 * sin(18.0*v_pos.y + bank.w * 2.1 + 1.5*sin(v_pos.x));
+    float kind = v_ink.x;
+    float tone = v_ink.y;
+    float time = weather.y > 0.0 ? weather.z : 0.0;
+    vec2 p = v_pos.xz;
+    vec2 rel = p - frame.xy;
+    float front = dot(rel,frame.zw);
+    float range = length(rel);
+    float grain = fibre(floor((p+v_pos.y*vec2(0.31,0.83))*84.0));
+    // Cut away camera-side scenery through which the camera would have
+    // to look. No deformation or repositioning of the world when turning.
+    if (v_pos.y > 0.15 && front > 0.20 && v_pos.y > 0.20 + 2.2*max(0.0,1.05-front) + grain*0.14) discard;
+
+    bool wet = abs(kind-2.0)<0.5;
+    bool falls = abs(kind-3.0)<0.5;
+    bool foliage = abs(kind-6.0)<0.5;
+    bool ground = kind < 0.5 || wet || abs(kind-7.0)<0.5;
+    vec3 black = vec3(0.031,0.064,0.075);
+    vec3 white = vec3(0.988,0.963,0.881);
+    vec3 mist = vec3(0.878,0.893,0.863);
+    if (weather.x == 3.0) mist = vec3(0.829,0.883,0.795);
+    if (weather.x == 5.0) mist = vec3(0.745,0.741,0.718);
+    if (ground) {
+      vec2 ripple = vec2(0.0);
+      if (weather.x == 2.0) white = vec3(1.0,0.897,0.745);
+      if (weather.x == 3.0) {
+        black = vec3(0.050,0.135,0.107);
+        white = vec3(0.917,0.972,0.792);
       }
-      vec2 inset = vec2(pitch.z == 2.0 || pitch.z == 5.0 ? 0.205 : 0.105, pitch.z == 1.0 ? 0.064 : 0.14);
-      vec2 band = 1.0 - 2.0*inset;
-      uv = inset + band*(1.0 - abs(fract((uv-inset)/(2.0*band))*2.0 - 1.0));
-      tone = texture(scrollMap,vec2(uv.x,0.003 + uv.y*0.712)).r;
-      float edge = max(abs(q.x-0.5), abs(q.y-0.5));
-      float fringe = smoothstep(0.47,0.54,edge+0.006*grain);
-      tone = (tone + max(0.0,0.49-tone)*0.60) * (1.0-0.24*fringe);
-      // A second wash uses the original painted margins for pine, bamboo
-      // and their reflections. Restrict this counter-pan to the outer edges.
-      float rim = smoothstep(0.36,1.06,abs(screen.x));
-      float drift = 0.06*frame.z + (frame.x*frame.z+frame.y*frame.w)*0.006;
-      float along = (t-0.32)*1.36 + drift;
-      along = 0.06 + 0.86*(1.0-abs(fract(along*0.5)*2.0-1.0));
-      vec2 borderUV = vec2(screen.x*0.446 + 0.5,along*0.712);
-      float stroke = texture(scrollMap,borderUV).r;
-      float base = pitch.z > 4.5 ? 0.59 : 0.80;
-      tone *= 1.0 - rim * max(0.0,base - stroke) * 0.82;
-      tone *= 1.0-0.27*smoothstep(0.76,1.09,t)-0.065*rim;
-      float fade = smoothstep(0.317,0.414,t+0.009*grain);
-      tone = mix(paper,tone,fade);
-      vec2 rel = v_pos - frame.xy;
-      vec2 bp = vec2(dot(rel,vec2(frame.w,-frame.z)),dot(rel,frame.zw)+bank.x)/bank.y;
-      bp.x -= bank.z;
-      float ao = contact(bp + vec2(0.45,0.62)*grain);
-      tone *= 1.0 - ao * 0.43 * smoothstep(0.324,0.357,t+grain*0.009);
-      tone = max(0.17,tone) + 0.042*grain;
-    } else if (v_ink.x > 1.5 && v_ink.x < 2.5) {
-      vec2 uv = clamp(v_pos,0.001,0.999);
-      tone = texture(scrollMap,vec2(uv.x,0.722+0.275*uv.y)).r;
-      tone = mix(tone,paper,smoothstep(0.90,1.0,uv.y));
-      tone += 0.022*grain;
+      if (weather.x == 5.0) {
+        black = vec3(0.105,0.103,0.130);
+        white = vec3(0.934,0.908,0.852);
+      }
+      if (wet) {
+        float roll = sin(dot(p,vec2(1.57,3.21)) + time*1.2);
+        float wind = sin(dot(p,vec2(-2.63,5.67)) - time*1.5);
+        ripple.y = 0.086*wind + 0.12*roll;
+        ripple.x = 0.14*sin(12.1*p.y + time*2.7 + p.x + wind);
+        float crest = sin(p.y*12.0 + time*2.7 + 1.9*roll + wind);
+        tone += 0.018*(crest+roll) + 0.083*smoothstep(1.07,1.45,crest+wind*0.52);
+        black = vec3(0.028,0.148,0.183);
+        white = vec3(0.878,0.961,0.935);
+      }
+      vec2 q = (p+ripple-bounds.xy)/(bounds.zw-bounds.xy);
+      vec2 uv = vec2(0.5,0.36) + (q-0.5) * vec2(0.67,0.65);
+      float wash = texture(scrollMap,clamp(uv,vec2(0.015,0.04),vec2(0.985,0.69))).r;
+      if (v_pos.y < -0.5) wash = paper((p+ripple)*vec2(0.093,0.36));
+      tone += (wash-0.69)*0.36 + grain*0.059;
+      vec2 shadowUV = (p+ripple)/weather.w + 0.5;
+      if (max(abs(shadowUV.x-0.5),abs(shadowUV.y-0.5)) < 0.498) {
+        float shade = texture(sunMask,shadowUV+grain*0.0017).r;
+        tone *= 1.0 - shade*0.34;
+      }
+      tone *= 1.0 - 0.14*smoothstep(0.32,0.51,max(abs(q.x-0.5),abs(q.y-0.5)));
+    } else if (falls) {
+      float flow = v_pos.y*0.38+time*1.38;
+      float streak = paper(vec2(p.x*0.83,flow*0.19+p.x*0.26));
+      float thread = sin(p.x*37.0+sin(9.0*p.x)+0.68*sin(7.0*flow+p.x*8.0));
+      tone += (streak-0.68)*0.38 + thread*0.058 + 0.09*grain;
+      tone = mix(tone,0.98,0.61*(1.0-smoothstep(0.0,1.1,v_pos.y)));
+      black = vec3(0.08,0.23,0.28);
+      white = vec3(0.98,1.0,0.99);
+    } else if (abs(kind-8.0)<0.5) {
+      float spray = sin(dot(p,vec2(2.8,6.1)) - 3.0*time);
+      tone += 0.07*spray + 0.06*grain;
+      black = vec3(0.18,0.39,0.45);
+      white = vec3(0.94,0.997,0.968);
     } else {
-      if (v_ink.x > 2.5 && t < 0.339 + 0.022 * grain) discard;
-      tone = v_ink.y;
-      if (v_ink.x < 3.5) {
-        float mist = v_ink.x < 1.5 ? 0.08 : 0.76*(1.0-smoothstep(0.31,0.39,t));
-        tone = mix(tone,paper,mist);
-        float patina = texture(scrollMap,vec2(0.51,0.34) + 0.27*(fract(v_pos*0.126)-0.5)).r;
-        tone = tone * 1.18 + (patina - 0.64)*0.32 + 0.076*grain;
-      } else {
-        tone += grain * 0.07;
+      vec2 uv = vec2(p.x+p.y*0.61, v_pos.y+p.y*0.29);
+      bool rock = abs(kind-5.0)<0.5;
+      if (rock) {
+        // Break the paper repeat on vertical planes and leave pale summits.
+        uv.x += 0.31*sin(dot(v_pos,vec3(0.5,1.22,0.31)))+0.09*sin(v_pos.y*3.5+p.x);
+        uv.y += 0.82*sin(p.x*0.63+p.y*.78);
+        tone += 0.19*smoothstep(0.72,1.0,v_ink.z);
+      }
+      float stain = paper(uv*vec2(0.39,0.16));
+      tone += (stain-0.69)*(rock?0.52:0.26) + 0.074*grain;
+      if (foliage) {
+        black = vec3(0.037,0.099,0.083);
+        white = vec3(0.735,0.843,0.578);
+      }
+      if (kind>8.5) {
+        black = vec3(0.24,0.041,0.018);
+        white = vec3(1.0,0.823,0.511);
       }
     }
-    return vec4(vec3(tone),1.0);
+    vec3 rgb = mix(black,white,clamp(tone,0.023,0.998));
+    if (abs(kind-4.0)<0.5) rgb = vec3(1.0,0.69,0.272)*(0.91+tone*0.13);
+    float fog = 0.88*smoothstep(12.0,51.0,range) + 0.12*smoothstep(5.0,22.0,range);
+    fog += (1.0-fog)*smoothstep(14.0,33.0,range)*0.46*(1.0-smoothstep(0.0,4.0,v_pos.y));
+    return vec4(mix(rgb,mist,fog)+0.016*grain,1.0);
   }
 }%
 

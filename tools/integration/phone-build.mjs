@@ -4,8 +4,8 @@ import {cpSync,existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {relative,resolve,isAbsolute} from 'node:path';
 import {build} from 'esbuild';
 import {checkPackage} from '../qa-suite/package.mjs';
-const [src,dest,host,mode='all',version='v0.10.0-rc.3']=process.argv.slice(2);
-assert.ok(['v0.10.0-rc.2','v0.10.0-rc.3'].includes(version));
+import {build as currentBuild,hasAdaptivePacer} from './build-label.mjs';
+const [src,dest,host,mode='all',version=currentBuild]=process.argv.slice(2);
 assert.ok(src&&dest&&['devtools','trial','remote'].includes(host)&&
   ['matrix','clocks','resume','all','pacing'].includes(mode),
   'phone-build.mjs <WeChat> <new directory> devtools|trial|remote [matrix|clocks|resume|all|pacing] [version]');
@@ -17,7 +17,7 @@ assert.equal(JSON.parse(readFileSync(resolve(root,'game.json'),'utf8')).subpacka
 const boot=readFileSync(resolve(root,'game.js'),'utf8');
 assert.ok(!existsSync(resolve(root,'mut260.js')),'Already instrumented');
 const engine=readFileSync(resolve(root,'cocos-js/cc.js'),'utf8');
-assert.equal(engine.includes('_yjPaired'),version==='v0.10.0-rc.3',
+assert.equal(engine.includes('_yjPaired'),hasAdaptivePacer(version),
   'Build label does not match the release pacer');
 const marker='return application.init(cc);';
 assert.equal(boot.split(marker).length,2);

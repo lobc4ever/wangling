@@ -1,6 +1,6 @@
 {
   "name": "yanjin-courtyard",
-  "version": "0.10.0-rc.3",
+  "version": "0.11.0-rc.2",
   "private": true,
   "type": "module",
   "engines": {
@@ -14,6 +14,7 @@
     "build": "vite build --config preview/vite.config.ts",
     "offline": "node tools/offline.mjs",
     "model": "node tools/model.mjs",
+    "stages": "node tools/ink-stages/models.mjs",
     "board": "node tools/wechat.mjs",
     "candidate": "node tools/candidate.mjs",
     "acceptance": "node test/acceptance.mjs",

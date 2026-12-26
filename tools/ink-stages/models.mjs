@@ -26,14 +26,9 @@ globalThis.FileReader ??= class {
 
 // Vertex albedo and static sun. Water motion, screen fog and cutaway are
 // renderer effects and deliberately absent in the editable GLBs.
-const ramps = new Map([
-  [Surface.water,[0x082630,0xe0f5ef]], [Surface.cascade,[0x143c48,0xfaffff]],
-  [Surface.foam,[0x306574,0xf0fff9]], [Surface.glow,[0xf88d31,0xffd277]],
-  [Surface.flag,[0x3d0a05,0xffd284]], [Surface.leaf,[0x091915,0xbcd794]],
-]);
 function tint(m,shadow) {
   const result=new Float32Array(m.positions.length);
-  const color=new T.Color(), dark=new T.Color(), light=new T.Color();
+  const color=new T.Color();
   const texel = p=>Math.round((.5+p/SHADOW_SPAN)*SHADOW_SIZE);
   for(let i=0;i<result.length;i+=3) {
     const kind=m.normals[i];
@@ -41,10 +36,11 @@ function tint(m,shadow) {
     const u=texel(m.positions[i]),v=texel(m.positions[i+2]);
     if([Surface.earth, Surface.paving, Surface.water].includes(kind)
       && u>=0 && v>=0 && u<SHADOW_SIZE && v<SHADOW_SIZE && shadow[(v*SHADOW_SIZE+u)*4]) tone*=.66;
-    const [a,b]=ramps.get(kind)??[0x081013,0xfcf6e1];
-    dark.setHex(a,T.LinearSRGBColorSpace);
-    light.setHex(b,T.LinearSRGBColorSpace);
-    color.lerpColors(dark,light,Math.min(1,Math.max(.023,tone))).convertSRGBToLinear().toArray(result,i);
+    if(kind===Surface.glow)tone=.94;
+    if(kind===Surface.leaf)tone*=.84;
+    if(kind===Surface.flag)tone=.11+.4*tone;
+    if(kind===Surface.cascade)tone=.84+.12*(tone-.7);
+    color.setScalar(Math.min(.98,Math.max(.034,tone))).convertSRGBToLinear().toArray(result,i);
   }
   return result;
 }
@@ -99,7 +95,8 @@ for(const stage of FIRST_VOLUME) {
   const buffer=input?await readFile(join(input,stage.model+'.bin')):undefined;
   const mesh=buildLandscape(stage,buffer?Uint8Array.from(buffer).buffer:undefined);
   report.push(await exportModel(stage,mesh));
-  samples.push(buffer?.toString('base64')??null);
+  const atlas=input?await readFile(join(input,stage.model+'.png')):undefined;
+  samples.push(buffer?{mesh:buffer.toString('base64'),ink:atlas.toString('base64')}:null);
 }
 const {outputFiles}=await build({
   entryPoints:['tools/ink-stages/viewer.mjs'], tsconfig:'tsconfig.json',

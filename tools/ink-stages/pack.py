@@ -107,7 +107,7 @@ def main(project, dst, flags):
         page.write_text(html, encoding='utf8')
     assert total <= 30_000_000 and max(sizes.values()) <= 4_000_000 and sizes[NAME] <= 2_800_000
     # Keep the stricter checks for the original pacer build and the current release.
-    if read(project/'package.json')['version'] in ('0.10.0-rc.3', read(ROOT/'package.json')['version']):
+    if read(project/'package.json')['version'] in ('0.10.0-rc.3', '0.11.0-rc.2', read(ROOT/'package.json')['version']):
         assert total <= 27_000_000 and sizes['main'] <= 3_000_000
         for folder in ('WeChat', 'Web'):
             engine = (dst/folder/'cocos-js/cc.js').read_bytes()

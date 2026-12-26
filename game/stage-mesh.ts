@@ -123,7 +123,8 @@ export class StageMesh {
     for (let i=0; i<part.vertices; i++, offset+=7) {
       const px = data.getInt16(offset,true)/512, py = data.getInt16(offset+2,true)/512;
       const pz = data.getInt16(offset+4,true)/512, ink = data.getUint8(offset+6)/255;
-      this.vertex(x+px*sx, y+py*sy, z+pz*sz, .045+ink*.95, Surface.solid);
+      // A negative detail value reserves dark ink for the first bank.
+      this.vertex(x+px*sx, y+py*sy, z+pz*sz, .045+ink*.95, Surface.solid, -1);
     }
     for (let i=0; i<part.triangles*3; i++, offset+=2) {
       const index = data.getUint16(offset,true);

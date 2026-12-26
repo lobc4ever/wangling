@@ -10,6 +10,7 @@ import {checkResume} from './resume-check.mjs';
 import {build,hasAdaptivePacer} from './build-label.mjs';
 assert.equal(hasAdaptivePacer(build),true);
 assert.equal(hasAdaptivePacer('v0.10.0-rc.3'),true);
+assert.equal(hasAdaptivePacer('v0.11.0-rc.2'),true);
 assert.equal(hasAdaptivePacer('v0.10.0-rc.2'),false);
 assert.equal(hasAdaptivePacer('v0.11.0-rc.1'),false);
 assert.throws(()=>hasAdaptivePacer('v0.invalid'));

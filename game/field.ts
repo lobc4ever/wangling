@@ -11,9 +11,9 @@ const PREVIEW_AHEAD = 2.4;
 // Vertical FOV and depression in degrees. Distance is measured along the
 // optical axis to the focus on Y=0. Keep the hero below the centre reticle.
 export const BATTLE_LENS = {
-  elevation: 26, fov: 44, distance: 19.5, near: 0.3, far: 160,
+  elevation: 49, fov: 50, distance: 34.5, near: 0.3, far: 160,
 } as const;
-export const AHEAD = 3.3;
+export const AHEAD = 4.6;
 const pitch = BATTLE_LENS.elevation * Math.PI / 180;
 const sinPitch = Math.sin(pitch), cosPitch = Math.cos(pitch);
 const focal = HEIGHT / (2 * Math.tan(BATTLE_LENS.fov * Math.PI / 360));

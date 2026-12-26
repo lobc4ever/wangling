@@ -1,5 +1,6 @@
 /// <reference types="vite/client" />
 import * as T from 'three';
+import { inkPaper } from './ink-paper.ts';
 import effect from '../../assets/InkStages/Mountains.effect?raw';
 import { buildLandscape } from '../../game/stage-landscape.ts';
 import { castLandscape, SHADOW_SIZE, SHADOW_SPAN } from '../../game/stage-shadow.ts';
@@ -27,34 +28,28 @@ function texture(data: Uint8Array, size: number) {
   return t;
 }
 
-// A small tile of paper grain replaces the private atlas in the standalone build.
-function paper() {
-  const n = 256, data = new Uint8Array(n * n * 4);
-  let seed = 347;
-  for (let k = 0; k < n * n; k++) {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    const u = k % n, v = Math.floor(k / n);
-    data[k * 4] = 175 + (seed / 4294967296 - .5) * 57 + 10 * Math.sin(u*.17 + Math.sin(v*.14)*3)
-      + 11 * Math.cos(u*.05 - v*.064 + Math.sin(v*.13+u*.19)*2);
-  }
-  return texture(data, n);
-}
-
 export class Landscape {
   readonly scene = new T.Scene();
   readonly frame = new T.Vector4();
-  readonly weather = new T.Vector4(1, 2, 0, SHADOW_SPAN);
+  readonly weather = new T.Vector4(1, 2, 0, -SHADOW_SPAN);
   private readonly bounds = new T.Vector4();
-  private readonly grain = paper();
   private readonly material = new T.ShaderMaterial({
     vertexShader, fragmentShader, side: T.DoubleSide,
     uniforms: {
       bounds: { value: this.bounds }, frame: { value: this.frame }, weather: { value: this.weather },
-      scrollMap: { value: this.grain }, sunMask: { value: null },
+      scrollMap: { value: null }, sunMask: { value: null },
     },
   });
   private surface?: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
   private shadow?: T.DataTexture;
+  private atlas?: T.Texture;
+
+  setAtlas(atlas?: T.Texture) {
+    this.atlas?.dispose();
+    this.atlas = atlas;
+    this.material.uniforms.scrollMap.value = atlas ?? null;
+    this.weather.w = atlas ? SHADOW_SPAN : -SHADOW_SPAN;
+  }
 
   prepare(stage: Stage, library?: ArrayBuffer) {
     if (this.surface?.name === stage.model) return;
@@ -67,6 +62,7 @@ export class Landscape {
     const b = stage.bounds;
     this.bounds.set(b.left, b.north, b.right, b.south);
     this.weather.x = Number(stage.model.slice(-1));
+    if (!library) this.setAtlas(inkPaper(this.weather.x));
     if (this.surface) {
       this.scene.remove(this.surface);
       this.surface.geometry.dispose();
@@ -81,7 +77,7 @@ export class Landscape {
   dispose() {
     this.surface?.geometry.dispose();
     this.shadow?.dispose();
-    this.grain.dispose();
+    this.atlas?.dispose();
     this.material.dispose();
     this.scene.clear();
   }

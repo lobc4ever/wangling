@@ -59,11 +59,14 @@ function floor(m: StageMesh, stage: Stage, id: number) {
         const w=length/count-.018;
         m.box(bx,-.84,bz,edge<2?.34:w,.94,edge<2?w:.34,m.between(.41,.61));
       } else {
-        const size=m.between(.23,.7);
-        const atSteps=id===3 && edge===2 && Math.abs(bx-.45)<2.22;
-        const rockX=atSteps ? bx+(bx<.45?-2.25:2.25) : bx;
-        crag(m,rockX,-.62,bz,size,.48+size*.69,size*.82,m.between(.27,.54));
-        if (j%3===2 && !atSteps) reeds(m,bx,bz,water?0:-.21);
+        // The cove and the falls need a continuous waterline at the mouth.
+        // Sink small groups into the bank, leaving irregular gaps for reeds.
+        if (edge===2 && Math.abs(bx)<(id===3?2.2:6.8)) continue;
+        if (m.between(0,1)<.4) continue;
+        const size=m.between(.27,.91);
+        const [ax,az]=along((j+m.between(.12,.92))/count,size+m.between(.05,.54));
+        crag(m,ax,-.75,az,size,.35+size*m.between(.62,1.29),size*.84,m.between(.26,.51));
+        if (m.between(0,1)>.52) reeds(m,bx,bz,water?0:-.21);
       }
     }
   }
@@ -87,11 +90,11 @@ function floor(m: StageMesh, stage: Stage, id: number) {
   } else {
     for (let j=0; j<(s-n)-1; j++) {
       const z=n+.56+j, centre=Math.sin(z*.38)*(id===1?1.46:-1.23);
-      const radius = id === 3 ? 1 : 2;
+      const radius = 1;
       for (let i=-radius; i<=radius; i++) {
-        if (Math.abs(i)===2 && m.between(0,1)<.52) continue;
-        slab(m,centre+i*1.44+m.between(-.04,.04),z+m.between(-.04,.04),
-          m.between(1.11,1.35),m.between(.7,.91),m.between(.58,.75),true);
+        if (m.between(0,1)<(id===1?.83:.58)) continue;
+        slab(m,centre+i*1.44+m.between(-.18,.18),z+m.between(-.14,.14),
+          m.between(.52,1.12),m.between(.36,.72),m.between(.51,.69),true);
       }
     }
   }
@@ -100,7 +103,15 @@ function floor(m: StageMesh, stage: Stage, id: number) {
 function ferry(m: StageMesh, b: Stage['bounds']) {
   m.section('Jetty and junks');
   if (m.place('bank',-.88,-.07,b.north-4.1,.49,.65,.51)) {
-    m.box(4.62,-.64,b.north-3.8,1.75,.58,7.6,.25);
+    // The front edge of the imported decking runs diagonally. Step up
+    // from the shoreline and support the planks along their actual axis.
+    for (let i=0; i<4; i++) {
+      m.box(3.17+.094*i,-.63,b.north-.18-i*.365,2.42-.09*i,.71+.108*i,.39,.52-.051*i);
+    }
+    for (let i=0; i<4; i++) for (const s of sides) {
+      const x=3.38+i*.78+s*.79, z=b.north-1.32-1.55*i+s*.39;
+      m.beam([x,-.81,z],[x,.39,z],.15,.13,.18,7);
+    }
   } else pier(m,4.62,b.north-.2,17);
   pier(m,-3.6,b.south+5.6,13);
   skiff(m,1,b.north-8.6,.89);

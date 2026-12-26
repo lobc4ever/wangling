@@ -7,6 +7,6 @@ export const build='v'+JSON.parse(readFileSync(new URL('../../package.json',impo
 // patched editor. Keep the two stock builds available as comparison inputs.
 export function hasAdaptivePacer(label){
   if(label==='v0.10.0-rc.2'||label==='v0.11.0-rc.1')return false;
-  assert.ok(label==='v0.10.0-rc.3'||label===build,'Unsupported build: '+label);
+  assert.ok(['v0.10.0-rc.3','v0.11.0-rc.2',build].includes(label),'Unsupported build: '+label);
   return true;
 }

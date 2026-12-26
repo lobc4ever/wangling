@@ -8,6 +8,9 @@
 body{margin:0;overflow:hidden;background:#dae0d6;color:#f7f3df;font:14px "Microsoft YaHei",system-ui,sans-serif}
 canvas{width:100vw;height:100dvh;display:block;cursor:grab;touch-action:none}
 canvas:active{cursor:grabbing}
+.portrait{background:#191918}
+.portrait canvas{width:min(100vw,56.25dvh);height:min(177.77778vw,100dvh);position:absolute;inset:0;margin:auto;cursor:default}
+.portrait small{visibility:hidden}
 header,footer,nav,.tools{display:flex;align-items:center}
 header,footer{position:fixed;left:0;right:0;padding:0 clamp(12px,3vw,58px);justify-content:space-between;gap:12px;pointer-events:none}
 header{top:0;padding-top:max(18px,env(safe-area-inset-top));padding-bottom:64px;background:linear-gradient(#132724b5,transparent)}
@@ -31,7 +34,7 @@ nav button[aria-pressed=true] span{color:#963420}
   header>div:first-child{gap:9px}
   #stats{font-size:10px;letter-spacing:0}
   .tools{gap:3px}
-  button{padding:0 8px;font-size:12px}
+  button{padding:0 6px;font-size:12px}
   nav{gap:4px}
   nav span{display:block;margin:0 0 4px}
   nav button{flex:1;font-size:clamp(11px,3.3vw,15px);height:55px;padding:0;letter-spacing:0}
@@ -43,6 +46,7 @@ nav button[aria-pressed=true] span{color:#963420}
 <header>
   <div><b class="seal">雁津</b><div><h1 id="title">山河五景</h1><small id="stats" aria-live="polite"></small></div></div>
   <div class="tools">
+    <button id="battle" title="实战镜头，再按转动 45°（R）">实战</button>
     <button id="detail" title="聚焦地标，重置视角">近景</button>
     <button id="wide" title="查看场地全貌">全景</button>
     <button id="wire" aria-pressed="false" title="切换线框 W">线框</button>

@@ -44,14 +44,18 @@ export function peaks(m: StageMesh) {
 }
 
 function needles(m: StageMesh, x: number, y: number, z: number, r: number, tone: number) {
-  // Radial, ragged bunches, overlapping in depth. Keep a thin edge in profile.
-  const centre = m.vertex(x,y+r*.31,z,tone*1.6,Surface.leaf);
-  const segments = 19;
-  for (let i=0; i<segments; i++) {
-    const a=tau*i/segments, size=r*m.between(.58,1.15);
-    m.vertex(x+Math.cos(a)*size,y+r*m.between(-.18,.14),z+Math.sin(a)*size*.75,
-      tone*m.between(.58,1.22),Surface.leaf);
-    m.indices.push(centre,centre+i+1,centre+(i+1)%segments+1);
+  // Tapered dry-brush fans with gaps between the strokes. Keep each fan
+  // attached to its twig, including when it is seen from the other bank.
+  for (let j=0;j<5;j++) {
+    const a=tau*(j+m.between(-.26,.26))/5, u=Math.cos(a),v=Math.sin(a);
+    const k=m.vertex(x,y,z,tone*.6,Surface.leaf);
+    const h=r*m.between(-.17,.23),length=r*m.between(.66,1.18);
+    for (let i=0;i<9;i++) {
+      const b=a+(i-4)*.183, len=length*(i%2?m.between(.59,.86):m.between(.19,.51));
+      m.vertex(x+u*length*.35+Math.cos(b)*len,y+h+len*m.between(.04,.36),
+        z+v*length*.34+Math.sin(b)*len,tone*m.between(.46,1.61),Surface.leaf);
+      if (i) m.indices.push(k,k+i,k+i+1);
+    }
   }
 }
 

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { FIRST_VOLUME } from '../../game/waves.ts';
+import { FollowCamera, BATTLE_LENS, WIDTH, HEIGHT } from '../../game/field.ts';
 import { Landscape } from '../../preview/src/landscape.ts';
 
 const $ = selector => document.querySelector(selector);
@@ -14,17 +15,43 @@ controls.enableDamping = true;
 const world = new Landscape();
 let lines;
 const samples = STAGE_SAMPLES;
-let index = 0, overview = false, wire = false, mesh, overlay;
+let index = 0, overview = false, wire = false, mesh, overlay, battle = false;
+const lens = new FollowCamera();
+lens.useBattleLens();
+const loader = new T.TextureLoader();
+let request = 0;
 
 function resize() {
   const { clientWidth:w, clientHeight:h }=renderer.domElement;
   renderer.setPixelRatio(Math.min(2,devicePixelRatio));
   renderer.setSize(w,h,false);
-  camera.aspect=w/h;
+  camera.aspect=battle?WIDTH/HEIGHT:w/h;
   camera.updateProjectionMatrix();
 }
 
+function portrait(turn=false) {
+  const stage=FIRST_VOLUME[index];
+  battle=true;
+  controls.enabled=false;
+  if(turn)lens.turn(stage.start);
+  else lens.follow(stage.start);
+  const {eye,focus,back}=lens;
+  camera.position.set(eye.x,eye.y,eye.z);
+  camera.lookAt(focus.x,0,focus.z);
+  camera.fov=BATTLE_LENS.fov;
+  world.frame.set(stage.start.x,stage.start.z,back.x,back.z);
+  document.body.classList.add('portrait');
+  $('#battle').textContent='转镜';
+  resize();
+}
+
 function look(wide) {
+  battle=false;
+  controls.enabled=true;
+  document.body.classList.remove('portrait');
+  $('#battle').textContent='实战';
+  camera.fov=42;
+  resize();
   overview=wide;
   const stage=FIRST_VOLUME[index];
   const {north,south}=stage.bounds;
@@ -47,9 +74,18 @@ function display(n) {
   index=n;
   const stage=FIRST_VOLUME[n],sample=samples[n];
   if(overlay) world.scene.remove(overlay);
-  world.prepare(stage,sample?Uint8Array.from(atob(sample),c=>c.charCodeAt(0)).buffer:undefined);
+  const token=++request;
+  if(sample) world.setAtlas();
+  world.prepare(stage,sample?Uint8Array.from(atob(sample.mesh),c=>c.charCodeAt(0)).buffer:undefined);
+  if(sample) loader.load('data:image/png;base64,'+sample.ink,tex=>{
+    if(token!==request){tex.dispose();return;}
+    tex.flipY=false;
+    tex.generateMipmaps=false;
+    tex.minFilter=T.LinearFilter;
+    world.setAtlas(tex);
+  });
   mesh=world.scene.getObjectByName(stage.model);
-  // No game-camera cutaway. The wire overlay reuses the exact indexed mesh.
+  // The wire overlay reuses the exact indexed mesh.
   lines ??= new T.ShaderMaterial({
     vertexShader:mesh.material.vertexShader, uniforms:mesh.material.uniforms,
     fragmentShader:'void main() { gl_FragColor=vec4(.094,.227,.220,.49); }',
@@ -58,12 +94,12 @@ function display(n) {
   overlay=new T.Mesh(mesh.geometry,lines);
   overlay.visible=wire;
   world.scene.add(overlay);
-  renderer.setClearColor([0xe0e4dc,0xe0e4dc,0xd3e1cb,0xe0e4dc,0xbebdb7][n]);
+  renderer.setClearColor(n===4?0xa1a1a1:0xe3e3e3);
   $('#title').textContent=stage.name;
   const count=n=>n.toLocaleString('zh-CN');
   $('#stats').textContent=count(mesh.geometry.getAttribute('position').count)+' 顶点 · '+count(mesh.geometry.index.count/3)+' 三角面';
   document.querySelectorAll('nav button').forEach((b,i)=>b.setAttribute('aria-pressed',String(i===n)));
-  look(overview);
+  if(battle)portrait(); else look(overview);
 }
 FIRST_VOLUME.forEach((stage,i)=>{
   const b=document.createElement('button');
@@ -75,6 +111,7 @@ FIRST_VOLUME.forEach((stage,i)=>{
 });
 $('#detail').onclick=()=>look(false);
 $('#wide').onclick=()=>look(true);
+$('#battle').onclick=()=>portrait(battle);
 $('#wire').onclick=()=>{
   wire=!wire;
   $('#wire').setAttribute('aria-pressed',String(wire));
@@ -84,13 +121,17 @@ addEventListener('keydown',e=>{
   if(e.repeat || e.altKey || e.ctrlKey || e.metaKey) return;
   if(/^[1-5]$/.test(e.key)) display(Number(e.key)-1);
   if(e.key.toLowerCase()==='w') $('#wire').click();
+  if(e.key.toLowerCase()==='r') portrait(battle);
 });
 addEventListener('resize',resize);
 resize();
+if(location.hash==='#battle')battle=true;
 display(0);
 renderer.setAnimationLoop(t=>{
-  controls.update();
-  world.frame.set(controls.target.x, controls.target.z, 0, 0);
+  if(!battle) {
+    controls.update();
+    world.frame.set(controls.target.x, controls.target.z, 0, 0);
+  }
   world.weather.z=t/1000;
   renderer.render(world.scene,camera);
 });

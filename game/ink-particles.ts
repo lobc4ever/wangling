@@ -142,7 +142,7 @@ export class InkParticles {
     if(!frame.contact || frame.contactAt===undefined || frame.contactAt<=this.lastLanding)return;
     this.lastLanding=frame.contactAt;
     const rnd=randomStream(frame.ms);
-    const [x,,z]=presentation(frame.origin,camera.yaw).map(frame.contact);
+    const [x,,z]=presentation(frame.origin,camera.yaw,camera.usesBattleLens).map(frame.contact);
     for(let i=0;i<5;i++) {
       const a=frame.yaw+Math.PI+(rnd()-.5)*3.6;
       const speed=2+5.8*rnd();

@@ -15,7 +15,7 @@ const side=(base,name)=>{
 const source=side(before,'A')+side('.','B')+
   'import {folio} from "./tools/folio-player.mjs";folio([[worldA,runA,paintA],[worldB,runB,paintB],[worldB,runB,paintB]]);';
 const {outputFiles}=await build({stdin:{contents:source,resolveDir:resolve('.')},tsconfig:'tsconfig.json',
-  nodePaths:[resolve('node_modules')],plugins:[{name:'seek',setup(b){
+  loader:{'.effect':'text'},nodePaths:[resolve('node_modules')],plugins:[{name:'seek',setup(b){
     // Preserve both revisions' filters on a non-presented seek tick, without
     // submitting 3 WebGL frames for every 10 ms of a long scrub.
     b.onLoad({filter:/[\\/]preview[\\/]src[\\/]world\.ts$/},async ({path})=>{
@@ -24,7 +24,7 @@ const {outputFiles}=await build({stdin:{contents:source,resolveDir:resolve('.')}
       if(!source.includes(marker))throw Error('world.draw interface changed');
       const extra=`step(run:CourtyardRun) {
         const b=run.battle;
-        const body=presentation(b.player,run.camera.yaw).parts(hero.sample(b,run.swipe,run.camera.yaw));
+        const body=presentation(b.player,run.camera.yaw,run.camera.usesBattleLens).parts(hero.sample(b,run.swipe,run.camera.yaw));
         particles.update(run,body,hero.history[0]);
       },`;
       return {loader:'ts',contents:source.replace(marker,extra+marker)};

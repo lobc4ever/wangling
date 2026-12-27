@@ -3,7 +3,10 @@ import {
   gfx, Material, Mesh, MeshRenderer, Node, Texture2D, utils, Vec4,
 } from 'cc';
 import type { Point } from '../game/field.ts';
+import { AHEAD } from '../game/field.ts';
 import type { Stage } from '../game/waves.ts';
+import { buildLandscape } from '../game/stage-landscape.ts';
+import { castLandscape, SHADOW_SIZE, SHADOW_SPAN } from '../game/stage-shadow.ts';
 import { environment } from '../game/platform.ts';
 import type { PerfTelemetry } from './qa/PerfTelemetry';
 
@@ -16,8 +19,8 @@ export interface InkFrame {
 
 const LAYER = 1 << 12; // reuse rc.1 WASH, distinct from VFX's density camera
 const BUNDLE = 'mountains';
-const minimum = { x: -112, y: -2, z: -112 };
-const maximum = { x: 112, y: 80, z: 112 };
+const minimum = { x: -145, y: -3, z: -145 };
+const maximum = { x: 145, y: 24, z: 145 };
 declare const GameGlobal: { yanjin?: { paired?: boolean } };
 
 async function openBundle() {
@@ -36,107 +39,6 @@ function acquire<T extends Asset>(bundle: AssetManager.Bundle, name: string, typ
       asset.addRef();
       ok(asset);
     }));
-}
-
-type Part = { offset: number; vertices: number; triangles: number };
-
-// YJS1. One small vertex-colour mesh library per landscape. Instancing the
-// shapes here keeps all world and bank geometry in one WebGL 1 index buffer.
-function build(stage: Stage, id: number, bytes: ArrayBuffer) {
-  const data = new DataView(bytes);
-  if (data.getUint32(0) !== 0x594a5331) throw Error('Invalid ink geometry');
-  const parts = new Map<string, Part>();
-  let cursor = 4;
-  while (cursor < data.byteLength) {
-    const length = data.getUint8(cursor++);
-    let key = '';
-    for (let i = 0; i < length; i++) key += String.fromCharCode(data.getUint8(cursor++));
-    const vertices = data.getUint16(cursor, true), triangles = data.getUint16(cursor + 2, true);
-    cursor += 4;
-    parts.set(key, { offset: cursor, vertices, triangles });
-    cursor += 7 * vertices + 6 * triangles;
-  }
-  if (cursor !== data.byteLength) throw Error('Incomplete ink geometry');
-
-  const positions: number[] = [], normals: number[] = [], indices: number[] = [];
-  function vertex(x: number, y: number, z: number, mode: number, ink = 0) {
-    positions.push(x, y, z);
-    normals.push(mode, ink, 0);
-  }
-  function place(key: string, mode: number, x = 0, z = 0, scale = 1, sign = 1, height = 1) {
-    const part = parts.get(key);
-    if (!part) throw Error('Missing ink geometry ' + key);
-    let offset = part.offset;
-    const base = positions.length / 3;
-    if (base + part.vertices > 65535) throw Error('Ink stage exceeds u16');
-    for (let i = 0; i < part.vertices; i++, offset += 7) {
-      const px = data.getInt16(offset, true) / 512;
-      const py = data.getInt16(offset + 2, true) / 512;
-      const pz = data.getInt16(offset + 4, true) / 512;
-      const tone = data.getUint8(offset + 6) / 255;
-      vertex(x + sign * px * scale, mode === 4 ? 0.012 : py * scale * height, z + pz * scale,
-        mode, mode === 4 ? (tone > 0.53 ? 0.685 : 0.46) : tone * 0.93 + 0.046);
-    }
-    for (let j = 0; j < part.triangles * 3; j++, offset += 2) {
-      const index = data.getUint16(offset, true);
-      if (index >= part.vertices) throw Error('Bad ink index');
-      indices.push(base + index);
-    }
-  }
-
-  // The ground is at y=0 everywhere, including the bleed past the hard bounds.
-  for (const z of [-110, 110]) for (const x of [-110, 110]) vertex(x, 0, z, 0);
-  indices.push(0, 1, 2, 1, 3, 2);
-  // The scroll folds back in the vertex program with the camera elevation.
-  for (let i = 0; i <= 24; i++) {
-    for (const h of [0, 1]) vertex((i - 12) * 1.7, h, 0, 2);
-    const a = 4 + i * 2;
-    if (i) indices.push(a - 2, a - 1, a, a, a - 1, a + 1);
-  }
-  // Leave clearance in front of the curved scroll for the long jetty.
-  if (id === 1) place('bank', 1, 1.0, 4.65, 0.85);
-  else if (id === 3 || id === 4) place('bank', 1, 0, 3.55);
-  else place('bank', 1);
-  const { left, right, north, south } = stage.bounds;
-  for (const side of [-1, 1]) {
-    const rim = side < 0 ? left : right;
-    if (id === 1 || id === 4) {
-      if (side < 0) place('tree', 1, -15, 2.4, 0.92);
-      else place('rock', 1, 15.3, 3.8, 1.15);
-      place('reed', 3, rim + side * 2.68, 0, 0.94, side);
-      for (let j = 0; j < 6; j++) {
-        const scale = 0.50 + (j % 3) * 0.16;
-        place('rock', 3, rim + side * (scale * 3.44 + 0.05), north + 2 + 6.8 * j, scale, side);
-      }
-      place('tree', 3, rim + side * 3, side < 0 ? north + 7 : south - 7, 0.6, -side);
-    } else if (id === 2) {
-      place('post', 1, side * 8.2, 4.8);
-      for (let z = north + 6; z < south; z += 7.2) place('lamp', 3, rim + side * 0.74, z);
-    } else if (id === 3) {
-      place('cane', 1, side * 10, 2.1, 1, -side);
-      place('cane', 1, side * 15, 2.5, 0.78, side);
-      place('rail', 3, rim + side * 0.29, -1.5, 1, side);
-      for (let j = 0; j < 6; j++) {
-        const z = north + 1 + (south - north - 2) * j / 5;
-        place('cane', 3, rim + side * 1.8, z, j % 2 ? 0.95 : 0.71, -side);
-        place('rock', 3, rim + side * 0.45, z, 0.81, side);
-      }
-    } else {
-      for (let z = -14; z < 2; z += 7) place('lamp', 3, rim + side * 0.78, z);
-      place('post', 3, rim + side * 0.89, -9.6, 0.83, side);
-    }
-  }
-  if (id === 2) place('rail', 1);
-  if (id === 5) {
-    place('tower', 1);
-    place('seal', 4, 0, -4.35, 0.55);
-  }
-  for (const box of stage.obstacles) {
-    const x = (box.left + box.right) / 2, z = (box.north + box.south) / 2;
-    place(id === 2 ? 'post' : 'lamp', 3, x, z,
-      Math.min(box.right - box.left, box.south - box.north) / (id === 2 ? 2.2 : 1.6));
-  }
-  return utils.MeshUtils.createMesh({ positions, normals, indices, minPos: minimum, maxPos: maximum });
 }
 
 // A single transparent pass below the battle camera. Fixed capacity for
@@ -228,8 +130,8 @@ export class InkStageRenderer {
   private readonly originalLayer: number;
   private readonly originalClear: Camera['clearFlags'];
   private readonly pose = new Vec4();
-  private readonly bank = new Vec4();
-  private readonly pitch = new Vec4();
+  private readonly weather = new Vec4();
+  private shadow?: Texture2D;
   private readonly bounds = new Vec4();
   private readonly webgl1 = director.root!.device.gfxAPI === gfx.API.WEBGL;
   private bundle?: AssetManager.Bundle;
@@ -261,7 +163,7 @@ export class InkStageRenderer {
       this.root.addChild(n);
       return n;
     };
-    this.camera = child('Scroll camera').addComponent(Camera);
+    this.camera = child('Landscape camera').addComponent(Camera);
     this.camera.visibility = LAYER;
     this.camera.clearColor = new Color(221, 221, 221, 255);
     this.camera.clearFlags = Camera.ClearFlag.SOLID_COLOR;
@@ -328,13 +230,18 @@ export class InkStageRenderer {
     }
     if (token !== this.generation) return;
     const atlas = await acquire(bundle, stage.model + '/texture', Texture2D);
-    let mesh: Mesh | undefined;
+    let mesh: Mesh | undefined, shadow: Texture2D | undefined;
     try {
       if (token !== this.generation) return;
       const binary = await acquire(bundle, stage.model, BufferAsset);
       try {
         if (token !== this.generation) return;
-        mesh = build(stage, id, binary.buffer());
+        const geometry = buildLandscape(stage, binary.buffer());
+        const { positions, normals, indices } = geometry;
+        mesh = utils.MeshUtils.createMesh({ positions, normals, indices, minPos: minimum, maxPos: maximum });
+        shadow = new Texture2D();
+        shadow.reset({ width: SHADOW_SIZE, height: SHADOW_SIZE, mipmapLevel: 1 });
+        shadow.uploadData(castLandscape(geometry));
       } finally { binary.decRef(); }
 
       if (!this.material) this.material = this.pass(0, this.ground);
@@ -352,6 +259,9 @@ export class InkStageRenderer {
       this.bounds.set(b.left, b.north, b.right, b.south);
       this.material.setProperty('bounds', this.bounds);
       this.material.setProperty('scrollMap', atlas);
+      this.material.setProperty('sunMask', shadow);
+      this.shadow = shadow;
+      shadow = undefined;
       this.active = stage;
       this.id = id;
       this.atlas = atlas;
@@ -360,6 +270,7 @@ export class InkStageRenderer {
     } finally {
       if (this.active !== stage) atlas.decRef();
       mesh?.destroy();
+      shadow?.destroy();
     }
   }
 
@@ -392,20 +303,12 @@ export class InkStageRenderer {
     const sin = -dir.y, cos = Math.hypot(dir.x, dir.z);
     if (sin < 0.1 || cos < 0.1 || eye.y <= 0) throw Error('Camera must look down at the stage');
     const distance = eye.y / sin, bx = -dir.x / cos, bz = -dir.z / cos;
-    const x = eye.x + distance * dir.x, z = eye.z + distance * dir.z;
+    // Centre the cutaway on the feet even when looking further ahead.
+    const x = eye.x + distance * dir.x + bx*AHEAD, z = eye.z + distance * dir.z + bz*AHEAD;
     this.pose.set(x, z, bx, bz);
-    const tan = Math.tan(c.fov * Math.PI / 360);
-    // Intersect the Y=0 ray at the foot of the scroll. Its horizontal span
-    // is 34 model metres in a 9:16 safe portrait. A small pan gives parallax.
-    const rise = 0.355 * tan;
-    const ahead = distance * rise / (sin - cos * rise);
-    const scale = (distance + cos * ahead) * tan * 1.125 / 34;
-    const offset = -1.42 * Math.tanh((x * bz - z * bx) * 0.07) - 0.73 * bx;
-    this.bank.set(ahead, scale, offset, (ms % 60000) * 0.001);
-    this.pitch.set(sin, cos, this.id, this.detail);
+    this.weather.set(this.id, this.detail, (ms % 60000) * .001, SHADOW_SPAN);
     this.material.setProperty('frame', this.pose);
-    this.material.setProperty('bank', this.bank);
-    this.material.setProperty('pitch', this.pitch);
+    this.material.setProperty('weather', this.weather);
   }
 
   update(f: InkFrame) {
@@ -420,6 +323,11 @@ export class InkStageRenderer {
     this.ground.mesh = null;
     this.ground.enabled = this.rain.enabled = false;
     mesh?.destroy();
+    if (this.shadow) {
+      this.material?.setProperty('sunMask', null);
+      this.shadow.destroy();
+      this.shadow = undefined;
+    }
     if (this.atlas) {
       this.material?.setProperty('scrollMap', null);
       this.atlas.decRef();

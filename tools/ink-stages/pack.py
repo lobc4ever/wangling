@@ -61,11 +61,26 @@ def audit(out, groups):
     return dict(sizes)
 
 
+def verify_battle_entry(project):
+    # The compiled JS can contain CourtyardEntry even when Creator dropped
+    # the component from the scene. Inspect the two scene bundles themselves.
+    scene = read(project / 'assets/01_CourtyardBattle.scene')
+    entry, = [part['__type__'] for part in scene if 'ink' in part]
+    for bundle in ('courtyard/assets/main', 'wechatgame/assets/start-scene'):
+        imports = project / 'build' / bundle / 'import'
+        scenes = [raw for file in imports.rglob('*.json')
+                  if '"Main Camera"' in (raw := file.read_text(encoding='utf-8'))]
+        if len(scenes) != 1 or f'"{entry}"' not in scenes[0] or '"ink"' not in scenes[0]:
+            raise ValueError(f'{bundle}: missing battle entry on Main Camera, rebuild this target')
+
+
 def main(project, dst, flags):
     if not __debug__:
         raise RuntimeError('Use Python with assertions enabled')
     if dst.exists() or dst.is_relative_to(project) or dst.is_relative_to(ROOT):
         raise ValueError('Use a new destination outside both Creator and the Git repository')
+    if read(project/'courtyard-build.json')['scenes'][0]['url'].endswith('/01_CourtyardBattle.scene'):
+        verify_battle_entry(project)
     dst.parent.mkdir(parents=True, exist_ok=True)
     # The unchanged actor packer validates exactly 13 character map pairs.
     # Keep those assertions and its soft budget intact on an isolated copy.
@@ -106,7 +121,8 @@ def main(project, dst, flags):
         html = html.replace('Cocos Creator | courtyard', '雁津关 · 山河卷 | 1–5 换景 · R 转镜 · Q 画质')
         page.write_text(html, encoding='utf8')
     assert total <= 30_000_000 and max(sizes.values()) <= 4_000_000 and sizes[NAME] <= 2_800_000
-    if read(project/'package.json')['version'] == '0.10.0-rc.3':
+    # Keep the stricter checks for the original pacer build and the current release.
+    if read(project/'package.json')['version'] in ('0.10.0-rc.3', '0.11.0-rc.2', read(ROOT/'package.json')['version']):
         assert total <= 27_000_000 and sizes['main'] <= 3_000_000
         for folder in ('WeChat', 'Web'):
             engine = (dst/folder/'cocos-js/cc.js').read_bytes()

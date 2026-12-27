@@ -22,7 +22,10 @@ const diff=(a:V,b:V)=>add(a,mul(b,-1));
 const unit=(v:V)=>mul(v,1/(Math.hypot(...v)||1));
 const lerp=(a:V,b:V,t:number)=>add(a,mul(diff(b,a),t));
 const pitch=-20;
-export function presentation(player:Point,cameraYaw:number) {
+export function presentation(player:Point,cameraYaw:number,perspective=false) {
+  // Perspective already gives the intended view of the rig. The old depth
+  // bias along a parallel ray would enlarge the hero and detach the scarf.
+  if(perspective) return {map:(v:V)=>v,front:(p:Part[])=>p,parts:(p:Part[])=>p};
   const q=product(turn(pitch,cameraYaw/D),turn(0,-cameraYaw/D));
   const origin:V=[player.x,0,player.z];
   const map=(v:V)=>add(origin,rotate(q,diff(v,origin)));
@@ -95,6 +98,8 @@ function silk(h:TrailSample[],side:number) {
 const emptyCombat=():Combat=>({kind:'',age:Infinity,beat:0,hold:0,pull:0,aim:0});
 
 export class Wayfarer {
+  private readonly perspective:boolean;
+  constructor(perspective=false) { this.perspective=perspective; }
   private meshes=cutCloth();
   private owner?:CourtyardBattle;
   private last?:Part[];
@@ -241,7 +246,7 @@ export class Wayfarer {
         const forward=plant.move==='flash'?LEAD:plant.move==='stop'?.17:.24;
         const dx=plant.x-origin.x, dz=plant.z-origin.z;
         const ax=Math.sin(this.camera),az=Math.cos(this.camera);
-        const correction=(dx*ax+dz*az)*(Math.sin(ELEVATION)/Math.sin(ELEVATION+pitch*D)-1);
+        const correction=this.perspective?0:(dx*ax+dz*az)*(Math.sin(ELEVATION)/Math.sin(ELEVATION+pitch*D)-1);
         const ref=joint(pose(base.p,turn(0,plant.angle/D)),[side*STANCE,body.ankle,forward]).p;
         toe.p=lerp(toe.p,add(ref,[dx+ax*correction,0,dz+az*correction]),lock);
         toe.q=turn(foot[2]*(1-lock),(k.yaw+wrap(plant.angle-k.yaw)*lock)/D+side*7);

@@ -90,8 +90,10 @@ def sync(out,rig=None):
             s=s.replace("from '../enemy-atlas/assets/Atlas/","from '../../Atlas/")
             s=re.sub(r"(from '[^']+)\.ts'",r"\1'",s)
             (folder/f.name).write_text(s,encoding='utf8')
-    for f in ('MODLOG.md','docs/MUT-260.md'):
-        if (ROOT/f).exists():shutil.copy2(ROOT/f,out/('README.md' if f.startswith('docs') else f))
+    shutil.copy2(ROOT/'MODLOG.md',out)
+    shutil.copy2(ROOT/'docs/MUT-308.md',out/'README.md')
+    (out/'docs').mkdir(exist_ok=True)
+    shutil.copy2(ROOT/'docs/MUT-260.md',out/'docs/MUT-260.md')
 
 if __name__=='__main__':
     if len(sys.argv)==6:

@@ -1,6 +1,7 @@
 // Compare exported phone summaries, never DevTools vs a different phone or build.
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {hasAdaptivePacer} from './build-label.mjs';
 const [remotePath,trialPath]=process.argv.slice(2);
 assert.ok(remotePath&&trialPath,'phone-compare.mjs <remote-all-complete.json> <trial-all-complete.json>');
 const [remote,trial]=[remotePath,trialPath].map(p=>JSON.parse(readFileSync(p,'utf8').replace(/^\uFEFF/,'')));
@@ -17,9 +18,8 @@ assert.equal(trial.meta.envVersion,'trial');
 assert.equal(trial.meta.operatorRemote,false);
 assert.notEqual(trial.meta.debug,true);
 assert.ok(['ios','android'].includes(trial.meta.platform));
-assert.ok(['v0.10.0-rc.2','v0.10.0-rc.3'].includes(trial.meta.build));
 assert.equal(trial.meta.engine,'3.8.7');
-assert.equal(trial.meta.adaptive30,trial.meta.build==='v0.10.0-rc.3');
+assert.equal(trial.meta.adaptive30,hasAdaptivePacer(trial.meta.build));
 for(const sample of [remote,trial]){
   assert.equal(sample.meta.mode,'all');
   assert.equal(sample.rows.length,24);

@@ -29,6 +29,15 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 
+function selectCamera(id) {
+  for (const key of ['battle','detail','wide']) {
+    $('#'+key).setAttribute('aria-pressed',String(key===id));
+  }
+  $('#battle').textContent=battle?'转镜':'实战';
+  document.body.classList.toggle('portrait',battle);
+  resize();
+}
+
 function portrait(turn=false) {
   const stage=FIRST_VOLUME[index];
   battle=true;
@@ -40,18 +49,14 @@ function portrait(turn=false) {
   camera.lookAt(focus.x,0,focus.z);
   camera.fov=BATTLE_LENS.fov;
   world.frame.set(stage.start.x,stage.start.z,back.x,back.z);
-  document.body.classList.add('portrait');
-  $('#battle').textContent='转镜';
-  resize();
+  selectCamera('battle');
 }
 
 function look(wide) {
   battle=false;
   controls.enabled=true;
-  document.body.classList.remove('portrait');
-  $('#battle').textContent='实战';
   camera.fov=42;
-  resize();
+  selectCamera(wide?'wide':'detail');
   overview=wide;
   const stage=FIRST_VOLUME[index];
   const {north,south}=stage.bounds;
@@ -125,7 +130,7 @@ addEventListener('keydown',e=>{
 });
 addEventListener('resize',resize);
 resize();
-if(location.hash==='#battle')battle=true;
+battle=location.hash!=='#detail';
 display(0);
 renderer.setAnimationLoop(t=>{
   if(!battle) {

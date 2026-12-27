@@ -120,22 +120,27 @@ export function reeds(m: StageMesh, x: number, z: number, y: number) {
 export function waterfall(m: StageMesh, x: number, z: number, width: number, height: number) {
   // Flow over the lip, free fall and splash apron are connected strips.
   crag(m,x,-.88,z-1.28,width*.86,height+.82,1.65,.31,true);
-  const steps = 24;
+  // Split the lip into flows of unequal weight. Each one fans out into
+  // the pool instead of terminating on the same horizontal line.
+  const steps = 36;
   for (let i=0; i<=steps; i++) {
     const u=i/steps-.5, px=x+u*width;
-    const py=height*(1-.12*u*u), pz=z+.34*Math.cos(u*7);
-    const tone=m.between(.53,.99);
+    const chute=Math.sin(11*u+x)+.5*Math.cos(23*u-x);
+    const py=height*(.98-.44*u*u+.025*chute), pz=z+.28*Math.cos(u*7)+.13*chute;
+    const tone=m.between(.52,.99)-.15*chute;
     const start=m.positions.length/3;
     for (const [y,d,light] of [[py,-1,.74],[py,0,1],[py-.18,.45,.95],
       [py*.68,1.2,.84],[py*.23,1.56,.98],[.28,2.1,1.15],[.05,3.64,1]]) {
-      m.vertex(px+u*d*.45,y,pz+d+m.between(-.08,.08),tone*light,Surface.cascade,u);
+      const runout=d>3 ? .34*chute : 0;
+      const drift=-.17*d+.12*Math.sin(y*1.7+x)+.06*chute;
+      m.vertex(px+u*d*.40+drift,y,pz+d+runout+m.between(-.08,.08),tone*light,Surface.cascade,u);
     }
     if (i) for (let j=start; j<start+6; j++) m.quad(j-7,j-6,j+1,j);
   }
   // Curved tongues of spray with narrow, broken edges around the foot.
   for (let i=0; i<58; i++) {
-    const r=m.between(.17,.56), h=m.between(.12,.53);
-    const px=x+m.between(-.64,.64)*width, pz=z+m.between(1.8,4.0);
+    const r=m.between(.14,.48), h=m.between(.11,.39);
+    const px=x-.46+m.between(-.64,.64)*width, pz=z+m.between(1.8,3.8);
     const drift=m.between(-.56,.56);
     const start=m.positions.length/3;
     for (let j=0; j<=6; j++) {

@@ -49,7 +49,7 @@ function floor(m: StageMesh, stage: Stage, id: number) {
     let previous = -1;
     for (let j=0; j<=count; j++) {
       const [x,z]=along(j/count,0), [px,pz]=along(j/count,paved?.03:m.between(.15,1.05));
-      const k=m.vertex(x,water?-.01:-.064,z,.42,Surface.solid);
+      const k=m.vertex(x,water?-.05:-.064,z,.42,Surface.solid);
       m.vertex(px,-.94,pz,.12,Surface.solid);
       if (j) m.quad(previous,k,k+1,previous+1);
       previous=k;
@@ -127,8 +127,11 @@ function ferry(m: StageMesh, b: Stage['bounds']) {
       if (j%2===0) pine(m,x+s*2.2,.62,z,m.between(.7,1.63),-s);
     }
   }
-  crag(m,-5,-1,b.north-2,3.1,2.6,2.1,.31);
+  crag(m,-5.88,-1,b.north-2.79,2.53,2.27,2.07,.25);
   if (!m.place('tree',-6.33,.78,b.north-2.8,.67,.64,.71)) pine(m,-5,.74,b.north-2.6,1.36);
+  crag(m,-4.61,-.79,b.north-1.74,1.33,1.55,1.13,.34);
+  crag(m,-6.53,-.67,b.north-1.09,1.32,1.04,1.26,.26);
+  crag(m,-3.48,-.82,b.north-1.23,.92,1.13,.89,.39);
   for (const [x,z] of [[-9,b.south+4],[14,b.north-5],[-5,b.north-18]]) {
     crag(m,x,-1,z,5,4,4,.37,true);
     pine(m,x,2,z,1.44);
@@ -145,7 +148,8 @@ function ferry(m: StageMesh, b: Stage['bounds']) {
 
 function town(m: StageMesh, b: Stage['bounds']) {
   m.section('Twin pavilions');
-  if (m.place('bank',0,0,b.north-3.32,.49,.55,.51)) {
+  const quay=m.place('bank',0,0,b.north-3.32,.49,.55,.51);
+  if (quay) {
     for (const s of sides) m.box(5.54*s,-.79,b.north-2.23,5.05,.79,4.36,.38);
   } else {
     for (const s of sides) pavilion(m,4.91*s,0,b.north-2,5.42);
@@ -176,7 +180,22 @@ function town(m: StageMesh, b: Stage['bounds']) {
       }
     }
   }
-  for (let j=0; j<5; j++) m.box(0,-.7,b.north-.22-j*.42,5.26,.8+.12*j,.42,.58);
+  if (quay) {
+    // The sculpted stairs begin at ground level 2.38 m beyond the edge.
+    // A stone landing joins the pavilions without a drop behind the lip.
+    for (let j=0; j<4; j++) for (let i=-2; i<=2; i++) {
+      m.box(i*1.23,-.72,b.north-.3-j*.6,1.22,.715,.59,m.between(.48,.61));
+    }
+    for (const s of sides) {
+      for (const x of [2,2.76,3.52]) {
+        m.box(s*x,-.75,b.north-2.31,.14,1.52,.14,.28);
+        m.box(s*x,.77,b.north-2.31,.19,.1,.19,.45);
+      }
+      for (const y of [.28,.59]) m.box(s*2.76,y,b.north-2.31,1.54,.074,.09,.29);
+    }
+  } else {
+    for (let j=0; j<5; j++) m.box(0,-.7,b.north-.22-j*.42,5.26,.8+.12*j,.42,.58);
+  }
 }
 
 function grove(m: StageMesh, b: Stage['bounds']) {
@@ -259,6 +278,11 @@ function pool(m: StageMesh, b: Stage['bounds']) {
     }
   }
   if (!m.place('tree',6,.6,b.north-2.2,-.72,.68,.7)) pine(m,6,.6,b.north-2.2,1.62,-1);
+  // Set the pine into the near bank. None of these boulders extend onto
+  // the combat plane, even with the random drift of the upper rings.
+  crag(m,6,-.73,b.north-2.28,1.59,1.57,1.38,.26);
+  crag(m,7.29,-.61,b.north-2.04,1.02,1.86,1.1,.37);
+  crag(m,5.23,-.52,b.north-1.51,.86,.93,.91,.34);
   m.place('bank',0,-.2,b.north-1.56,.67,.65,.73);
   m.section('Three cascades');
   waterfall(m,-3.7,b.north-6.18,3.76,6.13);

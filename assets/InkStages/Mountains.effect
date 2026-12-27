@@ -130,8 +130,13 @@ CCProgram landscape-fs %{
       if(id==1.0) {
         float jetty=smoothstep(.58,.73,q.x)*(1.0-smoothstep(.33,.44,q.y));
         float stainMask=1.0-smoothstep(.084,.15,length(q-vec2(.77,.65)));
-        float sand=wash(vec2(1.17-q.x,q.y));
-        field=mix(field,sand,max(jetty,stainMask));
+        // Extend the breaking wave diagonally without reflecting the
+        // pine silhouette onto the opposite shore.
+        vec2 shore=vec2(.32+.77*(q.x-.62),q.y-.058+.21*(q.x-.62)+.004*sin(q.x*37.0));
+        float tide=wash(shore);
+        float sand=wash(vec2(.38+.24*q.x,.43+q.y*.37));
+        field=mix(field,mix(tide,sand,smoothstep(.193,.297,shore.y)),jetty);
+        field=mix(field,sand,stainMask);
       }
       float stain=paper((p+ripple)*vec2(0.083,0.067));
       if(height < -0.5) {
@@ -168,11 +173,14 @@ CCProgram landscape-fs %{
     } else if(falls) {
       float flow=height*.42+time*1.22;
       float streak=paper(vec2(p.x*.48,flow*.074+p.x*.09));
-      float thread=sin(p.x*39.0+sin(9.0*p.x)+.62*sin(6.0*flow+p.x*8.0));
-      tone=.84+(streak-.67)*.54+thread*.068+.075*grain;
-      tone=mix(tone,.95,.8*(1.0-smoothstep(0.0,1.35,height)));
+      float channel=p.x-.069*height+.036*sin(4.1*flow+8.0*p.x);
+      float thread=sin(channel*42.0+sin(11.0*channel)+1.6*streak);
+      float veil=smoothstep(.24,.52,abs(v_ink.z)+.08*thread);
+      tone=.77+(tone-.64)*.43+(streak-.67)*.73+thread*.052+.082*grain-.21*veil;
+      tone=mix(tone,.89,.81*(1.0-smoothstep(0.0,1.35,height)));
     } else if(abs(kind-8.0)<0.5) {
-      tone=(height>0.025?.90:.80)+.052*sin(dot(p,vec2(2.8,6.1))-3.0*time)+.063*grain;
+      float surge=sin(dot(p,vec2(2.8,6.1))-3.0*time);
+      tone=mix(.75,.94,smoothstep(.0,.38,height))+.042*surge+.11*grain;
     } else {
       vec2 uv=vec2(p.x+.59*p.y,height+.31*p.y);
       if(rock) {
@@ -186,7 +194,10 @@ CCProgram landscape-fs %{
       tone=tone*1.08-.035+(dry-.68)*.35+(wetEdge-.65)*.26+grain*.082;
       if(rock || leaf) {
         tone+=(stroke-.5)*(rock?.48:.31);
-        if(rock)tone+=.12*smoothstep(.76,1.0,v_ink.z);
+        if(rock) {
+          float face=paper(uv*vec2(.37,.081)+wetEdge*.17);
+          tone+=(face-.72)*.4+.065*smoothstep(.76,1.0,v_ink.z);
+        }
         if(leaf)tone*=.84;
       }
       if(abs(kind-4.0)<.5)tone=.94+.08*grain;
@@ -219,8 +230,23 @@ CCProgram landscape-fs %{
           fog*=.19;
         }
         if(id==3.0 && height<.05)fog=max(fog,.85*smoothstep(13.0,19.0,-front));
-        if(id==2.0 && abs(kind-1.)<.5 && height<.75 && -front<20.)fog*=.34;
-        if(falls)sky=max(sky,.76*(1.0-smoothstep(.12,.29,t)));
+        if(id==2.0 && abs(kind-1.)<.5 && height<.75) {
+          fog*=mix(.28,1.,smoothstep(21.,24.,-front));
+          sky*=smoothstep(21.,24.,-front);
+        }
+      }
+      if(id==4.0 && (rock || falls || wet || abs(kind-8.0)<.5)) {
+        // Use one band of spray across cliff, falling water and pool.
+        // At close range each channel retains its own animated strokes.
+        float bank=bounds.y-p.y;
+        float spray=smoothstep(-1.3,2.7,bank+1.1*cloud)
+                    *(1.0-smoothstep(.0,3.2,height+cloud))
+                    *(1.0-smoothstep(4.8,rock?6.4:9.6,abs(p.x+.94)));
+        float foam=paper(vec2(.13*p.x,.46*p.y+time*.16));
+        tone=mix(tone,.884+.46*(foam-.7)+grain*.066,spray*.84);
+        float distant=smoothstep(10.,19.,-front)*smoothstep(2.4,4.8,bank);
+        sky=mix(sky,1.-smoothstep(.175,.285,edge),distant);
+        fog=max(fog,spray*.54);
       }
       // At the pass the mountain range is behind the watchtowers. Keep
       // the moon unbroken across the boundary between rock and sky.
@@ -231,6 +257,17 @@ CCProgram landscape-fs %{
         vec2 uv=vec2(.5+screen.x*.427+lateral,t/.295);
         // The 640 x 360 scroll and the portrait viewport have inverse aspects.
         if(night)uv=vec2(.5+screen.x*.49+clamp(lateral*.25,-.015,.015),t/.323);
+        // A quarter turn must not bring the same moon, boat or waterfall
+        // along with the camera. Sample the adjoining ridges and let the
+        // world-space peaks break through the mist on the other bearings.
+        if(frame.w<.92) {
+          float span=id==4.0?.168:(night?.225:.316);
+          float side=frame.z<0.?-1.:1.;
+          uv.x=.012+span*(1.+screen.x*side)+(1.-2.*span)*(.08+.038*frame.w)+lateral*.27;
+          if(id==3.0)uv.x=.50+screen.x*.39*side+lateral;
+          if(id==2.0)uv.y*=.80;
+          sky*=mix(.68,1.,smoothstep(22.,32.,-front));
+        }
         float farInk=texture(scrollMap,vec2(clamp(uv.x,.005,.995),.722+.274*clamp(uv.y,.0,1.0))).r;
         float fade=smoothstep(.86,1.0,uv.y);
         tone=mix(tone,mix(farInk,fogInk,fade),sky);

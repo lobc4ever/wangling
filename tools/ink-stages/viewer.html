@@ -10,7 +10,7 @@ canvas{width:100vw;height:100dvh;display:block;cursor:grab;touch-action:none}
 canvas:active{cursor:grabbing}
 .portrait{background:#191918}
 .portrait canvas{width:min(100vw,56.25dvh);height:min(177.77778vw,100dvh);position:absolute;inset:0;margin:auto;cursor:default}
-.portrait small{visibility:hidden}
+.portrait footer small{display:none}
 header,footer,nav,.tools{display:flex;align-items:center}
 header,footer{position:fixed;left:0;right:0;padding:0 clamp(12px,3vw,58px);justify-content:space-between;gap:12px;pointer-events:none}
 header{top:0;padding-top:max(18px,env(safe-area-inset-top));padding-bottom:64px;background:linear-gradient(#132724b5,transparent)}
@@ -28,6 +28,16 @@ nav button{font:600 17px STKaiti,KaiTi,serif}
 nav span{font:12px Georgia,serif;margin-right:7px;color:#d9b981}
 nav button[aria-pressed=true] span{color:#963420}
 .touch{display:none}
+@media(min-width:940px) and (min-aspect-ratio:4/3){
+  .portrait header,.portrait footer{background:none}
+  .portrait footer{width:calc(50vw - 28.125dvh);top:50%;bottom:auto;transform:translateY(-50%);padding-block:0}
+  .portrait nav{flex-direction:column;width:100%;align-items:stretch;gap:10px}
+  .portrait nav button{text-align:left;height:54px}
+  .portrait .tools{flex-direction:column;width:clamp(110px,12vw,194px)}
+  .portrait button{letter-spacing:.12em}
+  .portrait .tools button{height:48px}
+  .portrait header{align-items:flex-start}
+}
 @media(max-width:930px){footer{flex-direction:column-reverse;gap:12px}nav{width:100%;justify-content:center}nav button{font-size:15px;padding:0 10px}}
 @media(max-width:650px){
   header{align-items:flex-start;padding-top:max(15px,env(safe-area-inset-top))}
@@ -42,7 +52,7 @@ nav button[aria-pressed=true] span{color:#963420}
   .touch{display:block}
 }
 </style>
-<canvas aria-label="五景三维模型，可拖动旋转"></canvas>
+<canvas aria-label="五景三维模型，实战按 R 转镜，近景和全景可拖动旋转"></canvas>
 <header>
   <div><b class="seal">雁津</b><div><h1 id="title">山河五景</h1><small id="stats" aria-live="polite"></small></div></div>
   <div class="tools">

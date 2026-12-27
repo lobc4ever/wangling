@@ -95,6 +95,29 @@ test('shadow caster uses the actual height and omits flowing water', () => {
   assert.equal(sample(-2,-3),0);
 });
 
+test('the three falls fan out past their lips and land behind the playable shore', () => {
+  const stage = FIRST_VOLUME[3];
+  const { positions, normals, sections } = buildLandscape(stage, library(stage.model));
+  const start = sections.find(section => section.name === 'Three cascades')!.first;
+  const streams: {x:number; y:number; z:number}[][] = [];
+  for (let i = start * 3; i < positions.length; i += 3) {
+    if (normals[i] !== Surface.cascade) continue;
+    if (normals[i-3] !== Surface.cascade) streams.push([]);
+    const [x,y,z] = positions.slice(i,i+3);
+    assert.ok(z < stage.bounds.north);
+    streams.at(-1)!.push({x,y,z});
+  }
+  assert.equal(streams.length, 3);
+  for (const stream of streams) {
+    const lip = stream.filter(p => p.y > 3);
+    const foot = stream.filter(p => p.y < .1);
+    const span = (values:number[]) => Math.max(...values) - Math.min(...values);
+    assert.ok(span(foot.map(p => p.x)) > span(lip.map(p => p.x)));
+    assert.ok(span(foot.map(p => p.z)) > .5);
+    assert.ok(Math.min(...foot.map(p => p.z)) > Math.max(...lip.map(p => p.z)));
+  }
+});
+
 test('invalid geometry cannot wrap 16-bit indices or substitute an unrelated stage', () => {
   assert.throws(()=>buildLandscape({...FIRST_VOLUME[0],model:'Stage06'}),/Unknown landscape/);
   assert.throws(()=>new StageMesh(1,new ArrayBuffer(4)),/Invalid ink/);

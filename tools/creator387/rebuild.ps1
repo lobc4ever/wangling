@@ -25,6 +25,13 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "Source sync failed $LASTEXITCODE" }
   foreach ($target in 'courtyard','wechat') {
     & (Join-Path $work 'pipeline/build.ps1') -Editor $exe -Project $work -Config "$target-build.json" -Log "$target.log"
+    # A cold import can serialize the main camera before the component is
+    # registered. Creator still reports success. Rebuild once with this
+    # project's cache, then let pack.py check the actual serialized scenes.
+    if (Select-String -LiteralPath (Join-Path $work "$target.log.err") -Pattern 'Missing class:|is missing or invalid' -Quiet) {
+      Write-Warning "Retrying $target after missing script during import"
+      & (Join-Path $work 'pipeline/build.ps1') -Editor $exe -Project $work -Config "$target-build.json" -Log "$target-retry.log"
+    }
   }
   python (Join-Path $root 'tools/ink-stages/pack.py') $work $out --high-performance
   if ($LASTEXITCODE -ne 0) { throw "Packaging failed $LASTEXITCODE" }

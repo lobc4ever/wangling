@@ -52,6 +52,7 @@ export class Journey {
   screen: Screen = 'hall';
   best: RecordScore | null = null;
   personal = '';
+  previousBest: RecordScore | null = null;
   message = '';
   storageError = '';
   settings = { ...defaults };
@@ -151,6 +152,7 @@ export class Journey {
   private finish(result: RunResult) {
     if (!this.active) return;
     this.cancelVideo();
+    this.previousBest = this.best;
     const score = { id: this.active, total: result.total, cleared: result.cleared };
     this.personal = !this.best || compare(score, this.best) < 0 ? '刷新个人最佳'
       : compare(score, this.best) === 0 ? '追平个人最佳' : '距个人最佳' + gap(score, this.best);

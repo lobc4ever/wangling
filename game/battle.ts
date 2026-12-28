@@ -97,7 +97,7 @@ interface Segment {
 
 const STEP = 10;
 const SPEED = 5;
-const MARK_MS = 1800;
+export const MARK_MS = 1800;
 const COOLDOWN = { crescent: 2300, roll: 1150, charge: 1600 };
 type Cooldown = keyof typeof COOLDOWN;
 const PLAYER_RADIUS = 0.35;
@@ -431,10 +431,20 @@ export class CourtyardBattle {
     return this.marked(enemy) && length(delta(enemy.pos, this.player)) <= 6 && this.clearPath(this.player, enemy.pos);
   }
 
+  // The HUD and the actual commands share the same lock and target priority.
+  get actionLock() {
+    if (this.canAct() && this.chargeAt === null) return '';
+    return this.rolling ? '闪身中' : this.chargeAt !== null ? '蓄力中' : '收招中';
+  }
+
+  executionTarget() {
+    const available = this.enemies.filter(e => this.executable(e));
+    return available.find(e => isBoss(e.kind)) ?? this.nearest(available);
+  }
+
   execute(chosen?: Enemy) {
-    if (!this.canAct() || this.chargeAt !== null) return false;
-    const available = chosen ? [] : this.enemies.filter(e => this.executable(e));
-    const enemy = chosen ?? available.find(e => isBoss(e.kind)) ?? this.nearest(available);
+    if (this.actionLock) return false;
+    const enemy = chosen ?? this.executionTarget();
     if (!enemy || !this.enemies.includes(enemy) || !this.executable(enemy)) return false;
     const from = this.player;
     const approach = unit(delta(enemy.pos, this.player));
@@ -462,7 +472,7 @@ export class CourtyardBattle {
   }
 
   shock() {
-    if (!this.canAct() || this.chargeAt !== null || this.rage < 100) return false;
+    if (this.actionLock || this.rage < 100) return false;
     this.rage = 0;
     this.lockedUntil = this.ms + 600;
     this.invulnerableUntil = Math.max(this.invulnerableUntil, this.lockedUntil);

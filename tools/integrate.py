@@ -91,9 +91,18 @@ def sync(out,rig=None):
             s=re.sub(r"(from '[^']+)\.ts'",r"\1'",s)
             (folder/f.name).write_text(s,encoding='utf8')
     shutil.copy2(ROOT/'MODLOG.md',out)
-    shutil.copy2(ROOT/'docs/MUT-308.md',out/'README.md')
+    # Optional local UI sheet. Never copy private art back into the source tree.
+    sheet=out/'pipeline/ink-sheet.txt'
+    if sheet.is_file():
+        url=sheet.read_text('ascii').strip()
+        if len(url)>204000 or not re.fullmatch(r'data:image/jpeg;base64,[A-Za-z0-9+/]+=*',url):
+            raise ValueError('Invalid or oversized ink UI atlas')
+        (a/'Courtyard/game/ink-source.ts').write_text(
+            'export const inkSource: string = '+json.dumps(url)+';\n',encoding='ascii')
+    shutil.copy2(ROOT/'docs/MUT-311.md',out/'README.md')
     (out/'docs').mkdir(exist_ok=True)
-    shutil.copy2(ROOT/'docs/MUT-260.md',out/'docs/MUT-260.md')
+    for doc in ['MUT-260.md','MUT-308.md','MUT-311.md']:
+        shutil.copy2(ROOT/'docs'/doc,out/'docs'/doc)
 
 if __name__=='__main__':
     if len(sys.argv)==6:

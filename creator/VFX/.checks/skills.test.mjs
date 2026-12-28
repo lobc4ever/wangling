@@ -5,6 +5,7 @@ import {build} from 'esbuild';
 import {heroMotion} from '../../../game/motion.ts';
 import {CourtyardRun} from '../../../game/controls.ts';
 import {paintBattle} from '../../../game/overlay.ts';
+import {hud} from '../../../game/ink-hud.ts';
 
 // Creator resolves extensionless imports and provides private skeletal samples.
 // Geometry-only tests also work on a public checkout with a straight two-point edge.
@@ -168,6 +169,11 @@ test('empty shock and crescent animate on the 2D fallback, with no duplicate wor
     const initial=frame(false);
     b.advance(180);
     assert.notDeepEqual(frame(false),initial);
-    assert.equal(frame(true).length,0);
+    // The sword and circular keys now draw paths. The world pass must add
+    // exactly zero combat strokes on top of that independently drawn HUD.
+    const buttons=[];
+    hud({text(){},rect(){},path(points){buttons.push(points);}},run);
+    assert.deepEqual(frame(true),buttons);
+    assert.ok(frame(false).length>buttons.length);
   }
 });

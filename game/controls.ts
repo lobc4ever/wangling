@@ -9,13 +9,13 @@ import { add, clamp, FollowCamera, HEIGHT, WIDTH, METRE } from './field.ts';
 import type { ScreenPoint } from './field.ts';
 
 export interface Box { x: number; y: number; w: number; h: number }
-export const turnBox = { x: 14, y: 17, w: 47, h: 48 };
-export const executeBox = { x: 14, y: 569, w: 105, h: 53 };
-export const shockBox = { x: 127, y: 569, w: 115, h: 53 };
-export const pauseBox = { x: 250, y: 569, w: 96, h: 53 };
+export const turnBox = { x: 1, y: 0, w: 51, h: 51 };
+export const executeBox = { x: 24, y: 553, w: 96, h: 84 };
+export const shockBox = { x: 132, y: 553, w: 96, h: 84 };
+export const pauseBox = { x: 240, y: 553, w: 96, h: 84 };
 export const modalButton = { x: 65, y: 458, w: 230, h: 51 };
-export const draftBoxes = [156, 250, 344].map(y => ({ x: 25, y, w: 310, h: 84 }));
-export const draftConfirm = { x: 65, y: 534, w: 230, h: 52 };
+export const draftBoxes = [162, 284, 392].map((y,i) => ({ x: 6, y, w: 348, h: i === 0 ? 115 : 101 }));
+export const draftConfirm = { x: 4, y: 534, w: 180, h: 51 };
 const draftButtons = ['pick1', 'pick2', 'pick3'] as const;
 export type Button = 'turn' | 'execute' | 'shock' | 'pause' | 'primary' | typeof draftButtons[number];
 export interface RunResult extends BattleResult { stages: readonly BattleResult[] }
@@ -103,6 +103,7 @@ export class CourtyardRun {
   }
   get offer() { return this.draft.options; }
   get down() { return this.battle.phase === 'lost' && !this.summary; }
+  get pressed() { return this.contact?.choice; }
   get actionBoxes() {
     return this.leftHanded ? { execute: pauseBox, pause: executeBox } : { execute: executeBox, pause: pauseBox };
   }
@@ -397,8 +398,10 @@ export class CourtyardRun {
     if (phase !== 'battle') return;
     this.lastTap = null;
     if (button === 'turn') this.camera.turn(this.battle.player);
-    if (button === 'execute' && !this.battle.execute()) this.tell('靠近已亮印的敌人');
-    if (button === 'shock' && !this.battle.shock()) this.tell('怒满可放震域');
+    if (button === 'execute' && !this.battle.execute()) {
+      this.tell(this.battle.actionLock || (this.battle.enemies.some(e => this.battle.marked(e)) ? '靠近已亮印的敌人' : '等待斩印'));
+    }
+    if (button === 'shock' && !this.battle.shock()) this.tell(this.battle.actionLock || '怒满可放震域');
     if (button === 'pause') this.background();
   }
 }

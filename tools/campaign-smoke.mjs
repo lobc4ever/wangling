@@ -129,7 +129,7 @@ try {
   }
   const assets = creator ? 'v2.2.0' : await until(() => evalPage('document.querySelector("#controls")?.dataset.assets'));
   assert.equal(assets, stageAssets);
-  await tap(180, 388);
+  await tap(180, 469);
   if (creator) {
     await until(() => evalPage("entry.run.battle.phase === 'battle'"));
     await capture('opening');
@@ -235,8 +235,8 @@ try {
       trace.push(result);
       if (stage === 20 || stage === 21) await capture('stage-' + stage + '-draft');
       await tap(145, 190);
-      await tap(96, 534);
-      if (creator) await until(() => evalPage('entry.run.battle.stage.number === ' + (stage + 1)));
+      await tap(96, 560);
+      if (creator) await until(() => evalPage('!entry.book.turn.locked && !entry.loading && entry.run.battle.stage.number === ' + (stage + 1)));
       const next = await evalPage(`(() => {
         const { run } = window.replay, b = run.battle;
         return { stage: b.stage.number, phase: b.phase, ms: b.ms, health: b.health, rage: b.rage, total: run.total };
@@ -255,16 +255,16 @@ try {
       await tap(180,514);
       await until(() => evalPage('!!entry.run.summary'));
       await capture('result');
-      await tap(250,488);
-      await until(() => evalPage("entry.journey.screen === 'share'"));
+      await tap(180,604);
+      await until(() => evalPage("!entry.book.turn.locked && entry.journey.screen === 'share'"));
       await capture('share');
       await tap(180,556);
-      await tap(99,488);
-      await until(() => evalPage("entry.journey.screen === 'rank'"));
+      await tap(79,604);
+      await until(() => evalPage("!entry.book.turn.locked && entry.journey.screen === 'rank'"));
       await capture('rank');
       await tap(180,556);
-      await tap(180,433);
-      await until(() => evalPage("entry.run.battle.stage.number === 1 && entry.run.battle.phase === 'battle'"));
+      await tap(180,554);
+      await until(() => evalPage("!entry.book.turn.locked && !entry.loading && entry.run.battle.stage.number === 1 && entry.run.battle.phase === 'battle'"));
       await tap(180,220);
       assert.ok(await evalPage('entry.run.battle.startedMoving'));
       await tap(37,39);

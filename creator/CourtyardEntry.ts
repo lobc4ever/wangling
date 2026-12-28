@@ -205,10 +205,10 @@ export class CourtyardEntry extends Component {
   private loadingPage() {
     const p=this.paint;
     p.begin();
-    p.rect({x:0,y:0,w:WIDTH,h:HEIGHT},'#162d2d');
+    p.rect({x:0,y:0,w:WIDTH,h:HEIGHT},'#151515');
     p.text('雁 津 关',180,267,28,'#f4f0df','center');
-    p.rect({x:151,y:302,w:58,h:2},'#c59968');
-    p.text(this.failed?'载入中断 · 点按重试':'展卷中　·　'+this.run.battle.stage.name,180,339,15,'#e0d5b0','center');
+    p.rect({x:151,y:302,w:58,h:2},'#b12b20');
+    p.text(this.failed?'载入中断 · 点按重试':'展卷中　·　'+this.run.battle.stage.name,180,339,15,'#e6e5e3','center');
     p.end();
   }
   private async prepare(hall:boolean) {
@@ -236,6 +236,12 @@ export class CourtyardEntry extends Component {
     this.resize();
     if(this.loading || this.failed) return;
     this.run.camera.useBattleLens();
+    if (this.book.advanceUI(dt*1000,this.lowDevice || this.memoryPressure)) {
+      this.paint.begin();
+      this.book.paint(this.paint);
+      this.paint.end();
+      return;
+    }
     if(this.journey.settings.diagnostics!==this.diagnostics) {
       this.diagnostics=!this.diagnostics;
       if(this.diagnostics) this.telemetry.enable(this.launchAt);

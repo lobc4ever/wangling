@@ -29,7 +29,7 @@ try{
   await page.goto('http://127.0.0.1:'+server.address().port);
   await page.waitForFunction(()=>globalThis.cc?.director?.getScene()?.name==='01_CourtyardBattle');
   await page.waitForTimeout(800);
-  await page.touchscreen.tap(180,389);
+  await page.touchscreen.tap(180,469);
   await page.waitForTimeout(430);
   await page.addScriptTag({content:reset.toString()+'\n'+command.toString()});
   const meta=await page.evaluate(()=>{

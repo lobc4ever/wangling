@@ -34,7 +34,7 @@ const errors=[];
 try {
   if(freeze)freezeSession=await (await import('./integration/freeze.mjs')).openPlayer(chromium);
   browser=freezeSession?.browser??await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding']});
-  const page=freezeSession?.page??await browser.newPage({viewport:{width:360,height:640},hasTouch:true,isMobile:true,deviceScaleFactor:mode==='visual'?2:1});
+  const page=freezeSession?.page??await browser.newPage({viewport:{width:360,height:640},hasTouch:true,isMobile:true,deviceScaleFactor:['visual','ink-ui'].includes(mode)?2:1});
   const log=[];
   page.on('pageerror',e=>{if(errors.length<10)console.log('EXCEPTION',e.stack?.slice(0,950));errors.push(String(e));});
   page.on('console',m=>{
@@ -95,9 +95,32 @@ try {
       return true;
     },null,{timeout:18000});
     await page.addScriptTag({content:'window.qaReset='+reset.toString()});
+    if(mode==='ink-ui') await page.evaluate(()=>{
+      entry.journey.fixedSeed=186;
+      // Verify that the real painting is decoded, not just the vector fallback.
+      window.uiSamples=[];
+      const ctx=entry.paint.pen, draw=ctx.drawImage.bind(ctx);
+      const fill=ctx.fillRect.bind(ctx);
+      window.fades={draftIn:[],draftOut:[],recordIn:[],recordOut:[]};
+      ctx.fillRect=(...args)=>{
+        if (ctx.globalCompositeOperation==='destination-in') {
+          const t=entry.book.turn;
+          const key=(Array.isArray(t.exit?.token ?? t.token)?'draft':'record')+(t.exit?'Out':'In');
+          fades[key].push(ctx.globalAlpha);
+        }
+        return fill(...args);
+      };
+      ctx.drawImage=(im,...args)=>{
+        if(im.width===900 && im.height===1000 && uiSamples.length<10)uiSamples.push(args);
+        return draw(im,...args);
+      };
+    });
+    if(mode==='ink-ui') {
+      await page.waitForFunction(()=>uiSamples.length>0,null,{timeout:4000});
+    }
     await capture(mode+'-hall');
-    if(freezeSession)await freezeSession.tap(180,389);
-    else await page.touchscreen.tap(180,389);
+    if(freezeSession)await freezeSession.tap(180,469);
+    else await page.touchscreen.tap(180,469);
     await page.waitForFunction(()=>entry.run.battle.ms>=150 && !entry.loading,null,{timeout:9000});
     const stats=await page.evaluate(()=>{
       const d=cc.director.root.device,gl=d.gl;
@@ -124,7 +147,7 @@ try {
       await page.waitForTimeout(900);
       await capture(mode+'-cut');
     }
-    if(['trace','warnings','bench','campaign','reel','visual'].includes(mode)) {
+    if(['trace','warnings','bench','campaign','reel','visual','ink-ui'].includes(mode)) {
       const task=await import('./integration/'+(mode==='reel'?'trace':mode)+'.mjs');
       await task.run({page,manifest,output,capture,stats,dest,browser,reel:mode==='reel'});
     }

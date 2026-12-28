@@ -36,13 +36,13 @@ try {
   await page.evaluate(()=>{globalThis.sceneEntry=cc.director.getScene().getChildByName('Main Camera').getComponent('CourtyardEntry');});
   const report = {browser:browser.version(),repro:digest,errors,frames:[]};
   const tap=(x,y)=>page.touchscreen.tap(x,y);
-  await tap(180,497);
+  await tap(282,545);
   await page.waitForFunction(()=>sceneEntry.journey.screen==='settings');
-  if(!await page.evaluate(()=>sceneEntry.journey.settings.reduced))await tap(180,246);
+  for(let i=0;i<4 && !await page.evaluate(()=>sceneEntry.journey.settings.reduced);i++)await tap(180,174);
   await page.waitForFunction(()=>sceneEntry.journey.settings.reduced);
   await tap(180,557);
   await page.waitForFunction(()=>sceneEntry.journey.screen==='hall');
-  await tap(180,386);
+  await tap(180,469);
   await page.waitForFunction(()=>sceneEntry.run.battle.phase==='battle' && sceneEntry.run.reducedEffects);
   await tap(298,367);await tap(298,367);
   await page.waitForFunction(()=>sceneEntry.run.battle.rollStart!==undefined);

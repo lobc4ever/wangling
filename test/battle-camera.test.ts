@@ -45,11 +45,28 @@ test('battle lens matches an independent view/projection matrix and picks the gr
     const span = (z: number) => c.project(add(add(player, c.back, z), c.right)).x - foot.x;
     near(span(0), HEIGHT / (2 * HERO_HALF_HEIGHT));
     assert.ok(span(-5) < span(0) && span(0) < span(3));
-    const behind = c.project(add(add(player, c.back, 30), c.right, 2), 0.75);
+    // Pick a point behind the actual eye plane, including for the higher lens.
+    const behind = c.project(add(add(focus, c.back, distance / Math.cos(elevation * Math.PI/180) + 2), c.right, 2), 0.75);
     assert.ok(Number.isFinite(behind.y) && behind.y > HEIGHT && behind.x > WIDTH);
     c.turn(player);
   }
   near(c.yaw, 0);
+});
+
+test('the portrait lens covers the central arena from above and keeps the hero clear of the footer', () => {
+  const c = new FollowCamera(), hero = {x:0,z:-4};
+  c.useBattleLens();
+  c.follow(hero);
+  assert.ok(c.eye.y >= 24);
+  for (let i=0;i<8;i++) {
+    const {y}=c.project(hero);
+    const width=length(delta(c.ground({x:0,y}),c.ground({x:WIDTH,y})));
+    assert.ok(width >= 16 && width <= 18);
+    assert.ok(y >= HEIGHT*.58 && y <= HEIGHT*.625);
+    assert.ok(c.project(add(hero,c.back,-12)).y > 75);
+    assert.ok(c.project(add(hero,c.back,5)).y < 510);
+    c.turn(hero);
+  }
 });
 
 test('swipe preview and release stay parallel to the stroke from the feet during camera shake', () => {

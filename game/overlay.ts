@@ -4,17 +4,19 @@ import { wetStroke, soak, tint } from './wash.ts';
 import { sweepArc } from './ink-particles.ts';
 import { CRESCENT_DEGREES, markHeight, warningsFor } from './battle.ts';
 import type { Effect, Enemy, Warning } from './battle.ts';
-import { CARDS, linked, ORDERS, PAIRS } from './cards.ts';
-import { draftBoxes, draftConfirm, modalButton, shockBox } from './controls.ts';
+import { draftState, drawDraft } from './ink-pages.ts';
+import { hud, mark } from './ink-hud.ts';
+import { modalButton } from './controls.ts';
 import type { Box, CourtyardRun } from './controls.ts';
 import { add, clamp, HEIGHT, WIDTH } from './field.ts';
 import type { Point, ScreenPoint } from './field.ts';
-import { CHAIN_MS, multiplier } from './score.ts';
 import { ENEMIES, isBoss, isTwin, MINIMUM_MS } from './waves.ts';
 import type { Part } from '../enemy-atlas/assets/Atlas/Ink.ts';
 import { soldierRing, warningCover } from './warning-rings.ts';
 
 export interface Painting {
+  /** The optional Canvas surface supports grouped fades and the private sheet. */
+  readonly pen?: CanvasRenderingContext2D;
   readonly worldVfx?: boolean;
   /** Set only when the world renderer receives battle.effects as DrawFrame.skills. */
   readonly worldSkills?: boolean;
@@ -27,23 +29,13 @@ export interface Painting {
 const INK = '#1e2424';
 const WHITE = '#f2efe7';
 const PALE = '#d1d1cb';
-const DIM = '#a5aba8';
 const PANEL = '#222929f2';
-const TRACK = '#a5aba84d';
 const BARREN = '#111817cc';
 const seconds = (ms: number) => (Math.max(0, ms) / 1000).toFixed(1);
 const time = (ms: number) => {
   const full = Math.floor(ms / 1000);
   return String(Math.floor(full / 60)).padStart(2, '0') + ':' + String(full % 60).padStart(2, '0');
 };
-
-function button(p: Painting, box: Box, name: string, sub = '', strong = false) {
-  const cx = box.x + box.w / 2;
-  p.rect(box, strong ? '#fce6b6' : '#112725ed', 6);
-  p.text(name, cx, box.y + box.h / 2 - (sub ? 7 : 0), 16, strong ? INK : WHITE, 'center');
-  if (strong) p.rect({x:box.x+13,y:box.y+6,w:box.w-26,h:1.2},'#886328');
-  if (sub) p.text(sub, cx, box.y + box.h / 2 + 12, 10, strong ? INK : PALE, 'center');
-}
 
 function arc(run: CourtyardRun, origin: Point, radius: number, start = 0, sweep = Math.PI * 2,
     n = divisions(radius,sweep)) {
@@ -109,7 +101,7 @@ function edgeCue(p: Painting, where: ScreenPoint, text: string) {
   p.text(text, x - 20, y, 10, WHITE);
 }
 
-const ivory = '#fffbe3', bronze = '#f1be69', deep = '#112728';
+const ivory = '#fffbe3', deep = '#112728';
 function impact(p: Painting, run: CourtyardRun, e: Effect) {
   const age = run.battle.ms - e.at;
   if (!e.contacts || age >= 200) return;
@@ -346,18 +338,7 @@ function field(p: Painting, run: CourtyardRun, hero: Part[]) {
     }
     const pt = run.camera.project(enemy.pos, markHeight(enemy.kind));
     if (battle.marked(enemy)) {
-      const size = battle.executable(enemy) ? 11 : 8;
-      const gap = Math.min(5,(enemy.markUntil-battle.ms)/280);
-      p.rect({ x: pt.x - size, y: pt.y - size, w: size * 2, h: size * 2 }, battle.executable(enemy)?seal:soot, 3);
-      p.text('斩', pt.x, pt.y, size + 1, WHITE, 'center');
-      for (let k = 0; k < 4; k++) {
-        const a = Math.PI * k / 2 + Math.PI / 4;
-        const breath=Math.sin(battle.ms*.008);
-        nib(p,Array.from({length:11},(_,i)=>{
-          const v=a-.44+i*.088, r=size+gap+1+(4+breath)*Math.sin(Math.PI*i/10);
-          return {x:pt.x+Math.cos(v)*r,y:pt.y+Math.sin(v)*r};
-        }),4.2,gold,1,k);
-      }
+      mark(p,run,enemy,pt);
     } else if (enemy.hp !== enemy.maxHp) {
       p.rect({ x: pt.x - 10, y: pt.y - 1, w: 20, h: 3 }, INK, 1);
       p.rect({ x: pt.x - 9, y: pt.y, w: 18 * enemy.hp / enemy.maxHp, h: 1 }, WHITE);
@@ -395,8 +376,17 @@ function field(p: Painting, run: CourtyardRun, hero: Part[]) {
       edgeCue(p, pt, label);
     } else {
       inkArc(p,run,location,.62,gold,-battle.ms*.0014,tau,5.4);
-      p.rect({ x: pt.x - 45, y: pt.y - 34, w: 90, h: 21 }, BARREN, 10);
-      p.text(label, pt.x, pt.y - 23.5, 11, WHITE, 'center');
+      const clear = (y:number) => battle.enemies.every(e=>{
+        if (!battle.marked(e)) return true;
+        const q=run.camera.project(e.pos,markHeight(e.kind));
+        return Math.abs(pt.x-q.x)>71 || Math.abs(y-q.y)>36;
+      });
+      const y=[pt.y-23.5,pt.y+23.5,pt.y-68,pt.y+68].find(v=>v>=132 && v<501 && clear(v));
+      if (y===undefined) edgeCue(p,pt,label);
+      else {
+        p.rect({x:pt.x-45,y:y-10.5,w:90,h:21},BARREN,10);
+        p.text(label,pt.x,y,11,WHITE,'center');
+      }
     }
   } else if (battle.enemies.length > 0) {
     const visible = battle.enemies.map(enemy => run.camera.project(enemy.pos, 0.75));
@@ -415,118 +405,6 @@ function field(p: Painting, run: CourtyardRun, hero: Part[]) {
   // Draw the most imminent edge through both crossings. Never sort the battle list.
   rings.sort((a,b) => b.tell.impact-a.tell.impact || b.enemy.id-a.enemy.id);
   rings.forEach(({enemy,tell},i) => warning(p,run,enemy,tell,cover,i < rings.length-1));
-}
-
-function hud(p: Painting, run: CourtyardRun) {
-  const b = run.battle;
-  // Leave the upper scroll and the gate's moon visible between title and
-  // clock. Keep the full turnBox and the reserved interaction area intact.
-  const wash = '#142020cf';
-  p.rect({ x: 14, y: 15, w: 192, h: 51 }, wash, 6);
-  p.rect({ x: 284, y: 15, w: 62, h: 51 }, wash, 6);
-  p.rect({ x: 14, y: 71, w: 332, h: 25 }, wash, 5);
-  p.rect({ x: 58, y: 24, w: 1, h: 33 }, '#e3c48766');
-  p.rect({ x: 14, y: 28, w: 2.5, h: 24 }, bronze);
-  p.text('↻', 36, 32, 23, WHITE, 'center');
-  p.text('转镜', 36, 53, 10, PALE, 'center');
-  const title = b.stage.endless ? '余阵 ' + b.stage.endless + ' 层 · 第 ' + b.stage.number + ' 关'
-    : '第 ' + b.stage.number + ' 关  ' + b.stage.name;
-  p.text(title, 67, 31, b.stage.endless ? 13 : 15, WHITE);
-  const bosses = b.enemies.filter(e => isBoss(e.kind));
-  const chapter = b.stage.chapter ?? '初渡';
-  p.text(bosses.length ? bosses.map(e => ENEMIES[e.kind].name + ' ' + e.hp).join(' · ') : chapter + '  /  山河卷',
-    67, 52, bosses.length > 1 ? 10 : 11, PALE);
-  p.text(time(b.ms), 315, 31, 16, WHITE, 'center');
-  p.text('目标 ' + time(b.targetMs), 315, 52, 10, PALE, 'center');
-  p.text('气血', 23, 83, 11, PALE);
-  const barWidth = b.shield ? 51 : 83;
-  p.rect({ x: 51, y: 81, w: barWidth, h: 5 }, TRACK, 2);
-  p.rect({ x: 51, y: 81, w: barWidth * b.health / 100, h: 5 }, b.health <= 25 ? '#ffb779' : '#88dfc7', 2);
-  p.text(String(b.health) + (b.shield ? ' +' + b.shield + '盾' : ''), 160, 83, 11, WHITE, 'right');
-  p.text('得分  ' + run.total.toLocaleString('zh-CN'), 175, 83, 11, WHITE);
-  p.text('击破 ' + b.kills + '/' + b.arrivals.length, 337, 83, 11, PALE, 'right');
-  if (b.score.chain) {
-    const chainText = b.score.chain + ' 连  ×' + multiplier(b.score.chain) + '  ·  ' +
-      seconds(CHAIN_MS - (b.ms - b.score.lastKill)) + '秒';
-    p.rect({ x: 218, y: 100, w: 128, h: 20 }, wash, 5);
-    p.text(chainText, 337, 110, 11, '#f1d29e', 'right');
-  }
-
-  const skills = [['闪身', 'roll'], ['弦月', 'crescent'], ['蓄斩', 'charge']] as const;
-  p.rect({ x: 14, y: 527, w: 332, h: 34 }, '#112725ed', 6);
-  skills.forEach(([label, move], i) => {
-    const x = 25 + i * 109;
-    const rest = b.remaining(move);
-    p.text(label, x, 540, 11, WHITE);
-    p.text(rest ? seconds(rest) + '秒' : '就绪', x + 87, 540, 10, rest ? DIM : PALE, 'right');
-    p.rect({ x, y: 550, w: 87, h: 2 }, TRACK, 1);
-    p.rect({ x, y: 550, w: 87 * (1 - rest / b.cooldowns[move]), h: 2 }, PALE, 1);
-  });
-
-  const opportunities = b.enemies.filter(e => b.executable(e));
-  const until = Math.max(0, ...opportunities.map(e => e.markUntil - b.ms));
-  button(p, run.actionBoxes.execute, '斩杀', until ? '斩印 ' + seconds(until) + ' 秒' : '等待斩印', until > 0);
-  button(p, shockBox, '震域', b.rage >= 100 ? '怒满 · 可放' : '怒气 ' + b.rage + ' / 100', b.rage >= 100);
-  if (b.rage > 0 && b.rage < 100) p.rect({x:135,y:615,w:99*b.rage/100,h:2},bronze);
-  button(p, run.actionBoxes.pause, '暂歇');
-  const recoveringBoss = b.stage.number === 5 && b.enemies.some(e => e.kind === 'general' && e.recovering);
-  const hint = run.notice || (!b.lessonDone && (recoveringBoss ? '按住再松，趁收招打满蓄斩'
-    : b.stage.number !== 1 && b.ms < 6200 ? b.stage.hint : ''));
-  if (hint) {
-    const w = Math.min(330, hint.length * 13 + 28);
-    p.rect({ x: (WIDTH - w) / 2, y: 488, w, h: 28 }, PANEL, 9);
-    p.text(hint, WIDTH / 2, 502, hint.length > 23 ? 11 : 13, WHITE, 'center');
-  }
-}
-
-export function draft(p: Painting, run: CourtyardRun, controls = true) {
-  const options = run.offer!;
-  const b = run.battle;
-  p.rect({ x: 0, y: 0, w: WIDTH, h: HEIGHT }, '#17201fe8');
-  const passage = { 5: '初渡 · 第一册', 10: '回声 · 第二册', 15: '同袍 · 第三册', 20: '四册已合，雁渡天明' } as Record<number, string>;
-  p.text(passage[b.stage.number] ?? b.stage.name + ' · 已清场', 26, 45, 14, PALE);
-  if (b.stage.number === 20) {
-    for (const [x, y] of [[284, 38], [313, 55]]) {
-      p.path([{ x: x - 14, y: y - 7 }, { x: x - 4, y }, { x, y: y + 5 },
-        { x: x + 4, y }, { x: x + 15, y: y - 8 }], PALE, 3);
-    }
-    p.text('择艺后进入余阵', 333, 89, 12, WHITE, 'right');
-  }
-  p.text('择艺', 24, 81, 32, WHITE);
-  p.text('气血 ' + b.health + '  ·  怒气 ' + b.rage + '  ·  总分 ' + run.total.toLocaleString('zh-CN'), 27, 119, 12, PALE);
-  options.forEach((pick, index) => {
-    const box = draftBoxes[index];
-    const focused = run.selected === index;
-    p.rect(box, focused ? WHITE : '#333c39', 10);
-    const main = focused ? INK : WHITE;
-    const sub = focused ? '#485651' : PALE;
-    const card = pick.kind === 'card' ? CARDS[pick.id] : ORDERS[pick.id];
-    p.text(card.name, 41, box.y + 21, 19, main);
-    if (pick.kind === 'card') {
-      p.text(pick.rank === 1 ? '初得 · 一星' : '★ ' + (pick.rank - 1) + '  →  ' + pick.rank, 316, box.y + 20, 12, sub, 'right');
-      const detail = CARDS[pick.id].describe(CARDS[pick.id].values[pick.rank - 1]);
-      p.text(detail, 41, box.y + 48, 12, main);
-      const pair = run.previewLink(index);
-      if (pair) p.text('本次解锁 ' + pair.name, 41, box.y + 68, 11, sub);
-      else if (pick.rank > 1) {
-        const values = CARDS[pick.id].values;
-        p.text('当前 ' + values[pick.rank - 2] + '  →  ' + values[pick.rank - 1], 41, box.y + 68, 11, sub);
-      }
-    } else {
-      p.text(ORDERS[pick.id].detail, 41, box.y + 49, 12, main);
-      p.text('军令 · 持续一关', 316, box.y + 20, 11, sub, 'right');
-    }
-  });
-  const held = Object.entries(run.ranks).filter(([, rank]) => rank > 0) as [keyof typeof CARDS, number][];
-  const known = PAIRS.filter(pair => linked(run.ranks, pair)).map(pair => pair.name);
-  if (held.length) {
-    const inventory = held.map(([id, rank]) => CARDS[id].name + ' ' + rank + '★');
-    for (let i = 0; i < inventory.length; i += 4) {
-      p.text(inventory.slice(i, i + 4).join('   '), 27, 450 + i * 4.5, 11, PALE);
-    }
-  }
-  if (known.length) p.text(known.join(' · '), 27, 493, 12, WHITE);
-  if (controls) button(p, draftConfirm, '免费选这项', run.selected >= 0 ? '' : '先轻点一张牌', run.selected >= 0);
 }
 
 function modal(p: Painting, run: CourtyardRun) {
@@ -572,7 +450,7 @@ export function paintBattle(p: Painting, run: CourtyardRun, hero: Part[] = []) {
     field(p, run, hero);
     hud(p, run);
   } else {
-    if (run.offer) draft(p, run);
+    if (run.offer) drawDraft(p,draftState(run));
     else modal(p, run);
   }
 }

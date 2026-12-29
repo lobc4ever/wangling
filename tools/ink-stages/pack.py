@@ -61,11 +61,26 @@ def audit(out, groups):
     return dict(sizes)
 
 
+def verify_battle_entry(project):
+    # The compiled JS can contain CourtyardEntry even when Creator dropped
+    # the component from the scene. Inspect the two scene bundles themselves.
+    scene = read(project / 'assets/01_CourtyardBattle.scene')
+    entry, = [part['__type__'] for part in scene if 'ink' in part]
+    for bundle in ('courtyard/assets/main', 'wechatgame/assets/start-scene'):
+        imports = project / 'build' / bundle / 'import'
+        scenes = [raw for file in imports.rglob('*.json')
+                  if '"Main Camera"' in (raw := file.read_text(encoding='utf-8'))]
+        if len(scenes) != 1 or f'"{entry}"' not in scenes[0] or '"ink"' not in scenes[0]:
+            raise ValueError(f'{bundle}: missing battle entry on Main Camera, rebuild this target')
+
+
 def main(project, dst, flags):
     if not __debug__:
         raise RuntimeError('Use Python with assertions enabled')
     if dst.exists() or dst.is_relative_to(project) or dst.is_relative_to(ROOT):
         raise ValueError('Use a new destination outside both Creator and the Git repository')
+    if read(project/'courtyard-build.json')['scenes'][0]['url'].endswith('/01_CourtyardBattle.scene'):
+        verify_battle_entry(project)
     dst.parent.mkdir(parents=True, exist_ok=True)
     # The unchanged actor packer validates exactly 13 character map pairs.
     # Keep those assertions and its soft budget intact on an isolated copy.
@@ -90,11 +105,15 @@ def main(project, dst, flags):
     groups.append(dict(name=NAME, root='assets/'+NAME+'/native/'))
     entry = built / 'native/game.js'
     entry.write_bytes(b'// ink stages\n')
+    sys.path.insert(0, str(ROOT/'tools'))
+    import audio_bank
+    audio_bank.package(project, dst, groups)
     save(out / 'game.json', game)
     sizes = audit(out, groups)
     total = sum(sizes.values())
     delta = total - BASE
-    assert len(groups) == 13 and len(sizes) == 14 and sizes[NAME] == entry.stat().st_size + sum(r['total'] for r in rows)
+    expected = 19 if (project/'pipeline/audio').exists() else 13
+    assert len(groups) == expected and len(sizes) == expected+1 and sizes[NAME] == entry.stat().st_size + sum(r['total'] for r in rows)
     # The two generated splash PNGs live outside assets/ and have no ASTC.
     pairs = {f.with_suffix('.png') for f in out.rglob('*.astc')}
     assert len(pairs) == 18 and pairs == set((out/'assets').rglob('*.png'))
@@ -106,6 +125,14 @@ def main(project, dst, flags):
         html = html.replace('Cocos Creator | courtyard', '雁津关 · 山河卷 | 1–5 换景 · R 转镜 · Q 画质')
         page.write_text(html, encoding='utf8')
     assert total <= 30_000_000 and max(sizes.values()) <= 4_000_000 and sizes[NAME] <= 2_800_000
+    # Keep the stricter checks for the original pacer build and the current release.
+    if read(project/'package.json')['version'] in ('0.10.0-rc.3', '0.11.0-rc.2', read(ROOT/'package.json')['version']):
+        assert total <= 27_000_000 and sizes['main'] <= 3_000_000
+        for folder in ('WeChat', 'Web'):
+            engine = (dst/folder/'cocos-js/cc.js').read_bytes()
+            if (b'yjUniformData' not in engine or (b'_lastRafStamp' in engine) != (folder == 'Web')
+                    or (b'_yjPaired' in engine) != (folder == 'WeChat')):
+                raise ValueError(f'{folder}: expected isolated 3.8.7 engine. See tools/creator387/prepare.py')
     report = dict(stages=rows, bytes=sizes, total=total, rc1=BASE, delta=delta,
                   extraOutsideNative=delta-sizes[NAME], headroom=30_000_000-total, method='local directory bytes')
     budget = read(dst/'budget.json')

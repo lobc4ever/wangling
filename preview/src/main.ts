@@ -20,6 +20,7 @@ const journey = new Journey(demo ? demoHost(demo) : localHost(() => localStorage
 const book = new Book(journey);
 
 const draw: Painting = {
+  pen: ctx,
   rect(box, fill, radius = 0) {
     ctx.fillStyle = fill;
     ctx.beginPath();
@@ -93,9 +94,10 @@ async function start() {
     }
   });
 
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let previous = performance.now();
   function frame(now: number) {
-    journey.update(now - previous);
+    if (!document.hidden && !book.advanceUI(now-previous,reducedMotion.matches)) journey.update(now-previous);
     const run = journey.run;
     previous = now;
     if (!document.hidden) {

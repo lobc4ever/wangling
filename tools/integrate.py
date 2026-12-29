@@ -1,5 +1,6 @@
 """Build an isolated Creator project from the two approved, locally unpacked inputs."""
 import json, re, shutil, subprocess, sys
+import audio_bank
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -90,8 +91,20 @@ def sync(out,rig=None):
             s=s.replace("from '../enemy-atlas/assets/Atlas/","from '../../Atlas/")
             s=re.sub(r"(from '[^']+)\.ts'",r"\1'",s)
             (folder/f.name).write_text(s,encoding='utf8')
-    for f in ('MODLOG.md','docs/MUT-271.md'):
-        if (ROOT/f).exists():shutil.copy2(ROOT/f,out/('README.md' if f.startswith('docs') else f))
+    audio_bank.sync(out)
+    shutil.copy2(ROOT/'MODLOG.md',out)
+    # Optional local UI sheet. Never copy private art back into the source tree.
+    sheet=out/'pipeline/ink-sheet.txt'
+    if sheet.is_file():
+        url=sheet.read_text('ascii').strip()
+        if len(url)>204000 or not re.fullmatch(r'data:image/jpeg;base64,[A-Za-z0-9+/]+=*',url):
+            raise ValueError('Invalid or oversized ink UI atlas')
+        (a/'Courtyard/game/ink-source.ts').write_text(
+            'export const inkSource: string = '+json.dumps(url)+';\n',encoding='ascii')
+    shutil.copy2(ROOT/'docs/MUT-318.md',out/'README.md')
+    (out/'docs').mkdir(exist_ok=True)
+    for doc in ['MUT-260.md','MUT-308.md','MUT-311.md','MUT-317.md','MUT-318.md']:
+        shutil.copy2(ROOT/'docs'/doc,out/'docs'/doc)
 
 if __name__=='__main__':
     if len(sys.argv)==6:

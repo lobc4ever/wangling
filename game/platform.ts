@@ -1,3 +1,6 @@
+import { recordings } from './audio-mode.ts';
+import { audioReader, Soundtrack } from './soundtrack.ts';
+import type { AudioFiles } from './soundtrack.ts';
 import { SAVE_KEY } from './journey.ts';
 import type { Access, Host, Preferences } from './journey.ts';
 import { BOARD } from './standings.ts';
@@ -15,13 +18,17 @@ interface Ad {
 type Callback = { success(): void; fail(): void };
 interface OpenContext { canvas: HTMLCanvasElement; postMessage(data: object): void }
 interface Network { isConnected: boolean }
-export interface Wechat {
+export interface Wechat extends AudioFiles {
+  onHide?(callback: () => void): void;
+  offHide?(callback: () => void): void;
+  onShow?(callback: () => void): void;
+  offShow?(callback: () => void): void;
+  getNetworkType?(options: { success(info: { networkType: string }): void }): void;
   onMemoryWarning?(callback: () => void): void;
   offMemoryWarning?(callback: () => void): void;
   triggerGC?(): void;
   getDeviceBenchmarkInfo?(options: { success(info: { benchmarkLevel: number }): void }): void;
   getDeviceInfo?(): { benchmarkLevel?: number; platform?: string };
-  loadSubpackage?(options: { name: string; success(): void; fail(error: unknown): void }): unknown;
   setPreferredFramesPerSecond?(fps: number): void;
   getWindowInfo?(): { windowWidth: number; windowHeight: number;
     safeArea?: { left: number; right: number; top: number; bottom: number } };
@@ -44,30 +51,52 @@ declare const GameGlobal: { yanjin?: { all?: string; revive?: string; board?: bo
 export function environment() {
   return typeof wx !== 'undefined' && typeof wx.getStorageSync === 'function' ? wx : undefined;
 }
-export function feedback(api?: Wechat): Host['feedback'] {
+export function feedback(api?: Wechat) {
   let ctx: AudioContext | undefined;
+  let bank: Soundtrack | undefined;
+  const open = () => {
+    ctx ??= api ? api.createWebAudioContext?.() : new AudioContext();
+    if (recordings && typeof ctx?.decodeAudioData === 'function' && typeof ctx.createBufferSource === 'function')
+      bank ??= new Soundtrack(ctx, audioReader(api));
+    return ctx;
+  };
+  let output: GainNode | undefined;
+  let visible = true, disposed = false;
   let next = 0, index = 0, duckUntil = 0;
   let air: AudioBuffer | undefined;
   const takes = new Map<string, number>();
-  return (settings: Preferences, cue, broken) => {
+  const play: NonNullable<Host['feedback']> = (settings: Preferences, cue, broken, scene, cut) => {
+    if (disposed || !visible) return;
     try {
       const heavy = cue === 'heavy' || cue === 'execute' || cue === 'shock';
       if ((cue === 'hit' || heavy) && settings.vibrate) {
         if (api) api.vibrateShort?.({ type: heavy ? 'medium' : 'light' });
         else if (typeof navigator !== 'undefined') navigator.vibrate?.(heavy ? 24 : 15);
       }
-      if (cue === 'pause') { next = duckUntil = 0; return; }
-      if ((!settings.music && (!settings.sound || cue === 'play')) || (!api && typeof AudioContext === 'undefined')) return;
-      ctx ??= api ? api.createWebAudioContext?.() : new AudioContext();
-      if (!ctx) return;
-      const audio = ctx, now = audio.currentTime;
+      if (cue === 'pause' || (!settings.music && !settings.sound)) {
+        next = duckUntil = 0;
+        bank?.pause(cue === 'pause' && (scene?.phase === 'won' || scene?.phase === 'lost'));
+        return;
+      }
+      if (!api && typeof AudioContext === 'undefined') return;
+      const audio = open();
+      if (!audio) return;
+      const now = audio.currentTime;
       if (audio.state === 'suspended' && cue !== 'play' && audio.resume) void audio.resume()?.catch(() => {});
+      const sampled = bank && scene && bank.tick(settings, cue, scene, cut);
+      if (cue === 'pickup' || cue === 'upgrade') return;
+      const synthMusic = settings.music && (!bank || bank.musicUnavailable);
+      if (sampled && !synthMusic) return;
+      if (!output) {
+        output = audio.createGain();
+        output.connect(audio.destination);
+      }
       const sound = (hz: number, duration: number, volume: number, end = hz, delay = 0, noise = false) => {
         const at = now + delay, gain = audio.createGain();
         gain.gain.setValueAtTime(0, at);
         gain.gain.linearRampToValueAtTime(volume, at + (noise ? 0.009 : 0.003));
         gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
-        gain.connect(audio.destination);
+        gain.connect(output!);
         const src = noise ? audio.createBufferSource() : audio.createOscillator();
         const band = noise ? audio.createBiquadFilter() : undefined;
         if (band && 'buffer' in src) {
@@ -88,7 +117,7 @@ export function feedback(api?: Wechat): Host['feedback'] {
       const brush = (hz: number, duration: number, volume: number, delay = 0) =>
         sound(hz, duration, volume, hz * 0.22, delay, true);
       if (cue === 'warning') duckUntil = now + 1.2;
-      if (settings.sound && cue !== 'play') {
+      if (settings.sound && !sampled && cue !== 'play') {
         const take = ((takes.get(cue) ?? -1) + 1) % 3;
         takes.set(cue, take);
         const k = [1, 1.085, 0.94][take];
@@ -107,12 +136,46 @@ export function feedback(api?: Wechat): Host['feedback'] {
         }
         if (broken) { brush(4700 * k, 0.09, 0.19, 0.025); sound(1230 * k, 0.088, 0.046, 680, 0.041); }
       }
-      if (settings.music && now >= next) {
+      if (synthMusic && now >= next) {
         sound([294, 440, 392, 330, 294, 220, 262, 330][index++ % 8], 0.6, now < duckUntil ? 0.016 : 0.026);
         next = now + 0.8;
       }
     } catch { /* Hardware feedback is optional. */ }
   };
+  play.unlock = settings => {
+    if (!recordings || disposed || !visible || (!settings.music && !settings.sound)) return;
+    try {
+      const audio = open();
+      if (audio?.state === 'suspended') void audio.resume?.()?.catch(() => {});
+      if (settings.sound) void bank?.warm();
+    } catch { /* A failed audio device cannot prevent a game action. */ }
+  };
+  // Never replay a buffered hit or haptic after a foreground transition.
+  play.setVisible = show => {
+    if (disposed || visible === show) return;
+    visible = show;
+    next = duckUntil = 0;
+    if (!show) {
+      bank?.pause();
+      const old = output;
+      output = undefined;
+      try { old?.disconnect(); } catch { /* Optional on older WeChat. */ }
+    }
+    try {
+      const pending = show ? ctx?.resume?.() : ctx?.suspend?.();
+      void pending?.catch(() => {});
+    } catch { /* The next user gesture may unlock audio. */ }
+  };
+  play.dispose = () => {
+    if (disposed) return;
+    play.setVisible?.(false);
+    disposed = true;
+    bank?.dispose();
+    bank = undefined;
+    try { void ctx?.close?.()?.catch(() => {}); } catch { /* Context already closed. */ }
+    ctx = air = undefined;
+  };
+  return play;
 }
 
 export function wechatHost(api: Wechat, config = typeof GameGlobal === 'undefined' ? {} : GameGlobal.yanjin ?? {}) {

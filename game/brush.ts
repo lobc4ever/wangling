@@ -63,9 +63,9 @@ export function trailingInk(p:Painting,run:CourtyardRun,history:TrailSample[]) {
   const now=history[0];
   if(!now) return;
   const proj=([x,h,z]:number[])=>run.camera.project({x,z},h);
-  const view=presentation(run.battle.player,run.camera.yaw);
+  const view=presentation(run.battle.player,run.camera.yaw,run.camera.usesBattleLens);
   const attached=(v:V)=>proj(view.map(v));
-  const sampleAt=(s:TrailSample,v:V)=>proj(presentation(s.origin,run.camera.yaw).map(v));
+  const sampleAt=(s:TrailSample,v:V)=>proj(presentation(s.origin,run.camera.yaw,run.camera.usesBattleLens).map(v));
   const reduced=run.reducedEffects||run.ink==='off', ms=now.ms;
   // The scarf uses a camera-facing width on each projected 3D chain. Keep the
   // tips intact in reduced mode. Paint movement underneath the red cloth.

@@ -6,8 +6,11 @@ import {pathToFileURL} from 'node:url';
 import {reset} from './folio-scenes.mjs';
 const [folder,pw,dest,mode='smoke',manifest,wxDir]=process.argv.slice(2);
 const root=resolve(folder);
-const paired=mode==='pairs'||mode==='pairs-gl1';
-const forceGL1=mode==='gl1'||mode==='pairs-gl1';
+const recovery=['recovery','recovery-gl1','recovery-baseline'].includes(mode);
+const hearing=mode==='audio'||mode==='audio-pairs';
+const paired=mode==='pairs'||mode==='pairs-gl1'||mode==='audio-pairs'||recovery;
+const freeze=mode==='freeze'||mode==='freeze-gl1';
+const forceGL1=mode==='gl1'||mode==='pairs-gl1'||mode==='recovery-gl1'||mode==='freeze-gl1'||mode==='flow-gl1';
 const packages=paired?JSON.parse(await readFile(resolve(wxDir,'game.json'),'utf8')).subpackages:[];
 const requested=new Set();
 await mkdir(dest,{recursive:true});
@@ -18,7 +21,7 @@ const server=createServer(async(req,res)=>{
   try {
     const path=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
     if(path==='/favicon.ico') return res.writeHead(204).end();
-    const base=paired && /^\/assets\/(act\d{2}|mountains)\//.test(path)?resolve(wxDir):root;
+    const base=paired && /^\/(assets\/(act\d{2}|mountains)|audio)\//.test(path)?resolve(wxDir):root;
     const f=resolve(base,'.'+(path==='/'?'/index.html':path));
     if(!f.startsWith(base+sep)) throw Error('path');
     if(base!==root)requested.add(path);
@@ -27,11 +30,12 @@ const server=createServer(async(req,res)=>{
   } catch {console.log('Missing',req.url);res.writeHead(404).end();}
 });
 await new Promise(ok=>server.listen(0,'127.0.0.1',ok));
-let browser;
+let browser,freezeSession;
 const errors=[];
 try {
-  browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding']});
-  const page=await browser.newPage({viewport:{width:360,height:640},hasTouch:true,isMobile:true,deviceScaleFactor:mode==='visual'?2:1});
+  if(freeze)freezeSession=await (await import('./integration/freeze.mjs')).openPlayer(chromium);
+  browser=freezeSession?.browser??await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding']});
+  const page=freezeSession?.page??await browser.newPage({viewport:{width:360,height:640},hasTouch:true,isMobile:true,deviceScaleFactor:['visual','ink-ui','flow','flow-reel'].includes(mode)?2:1});
   const log=[];
   page.on('pageerror',e=>{if(errors.length<10)console.log('EXCEPTION',e.stack?.slice(0,950));errors.push(String(e));});
   page.on('console',m=>{
@@ -43,7 +47,14 @@ try {
     const old=HTMLCanvasElement.prototype.getContext;
     HTMLCanvasElement.prototype.getContext=function(k,...args){return k==='webgl2'?null:old.call(this,k,...args);};
   });
-  if(paired) await page.addInitScript(groups=>{
+  if(freeze)await page.addInitScript(()=>{
+    // Observe the actual browser AudioContext. No wx emulation in this test.
+    const Context=window.AudioContext;
+    window.AudioContext=class extends Context{
+      constructor(...args){super(...args);window.lastAudio=this;}
+    };
+  });
+  if(paired) await page.addInitScript(({groups,recovery,hearing})=>{
     window.calls=[];
     window.GameGlobal={yanjin:{paired:true}};
     window.wx={
@@ -57,7 +68,38 @@ try {
         fetch('/'+g.root+'game.js').then(r=>r.ok?success():fail(Error(name)),fail);
       },
     };
-  },packages);
+    if(hearing) {
+      wx.createWebAudioContext=()=>new AudioContext();
+      wx.getFileSystemManager=()=>({
+        readFile({filePath,success,fail}) {
+          const group=groups.find(g=>filePath.startsWith(g.root));
+          if(!group || !calls.includes(group.name))return fail(new Error('Unloaded audio '+filePath));
+          fetch('/'+filePath).then(async r=>{
+            if(!r.ok)throw Error(filePath);
+            success({data:await r.arrayBuffer()});
+          }).catch(fail);
+        }
+      });
+    }
+    if(recovery) {
+      const events={Hide:new Set(),Show:new Set(),NetworkStatusChange:new Set()};
+      for(const [name,listeners] of Object.entries(events)) {
+        wx['on'+name]=fn=>listeners.add(fn);
+        wx['off'+name]=fn=>listeners.delete(fn);
+      }
+      window.signal=(name,event)=>events[name].forEach(fn=>fn(event));
+      window.listenerCounts=()=>Object.values(events).map(set=>set.size);
+      window.network=online=>signal('NetworkStatusChange',{isConnected:online});
+      window.rates=[];
+      wx.setPreferredFramesPerSecond=fps=>rates.push(fps);
+      window.addEventListener('offline',()=>network(false));
+      window.addEventListener('online',()=>network(true));
+      wx.getNetworkType=({success})=>success({networkType:navigator.onLine?'wifi':'none'});
+      wx.createWebAudioContext=()=>window.audio=new AudioContext();
+    }
+  },{groups:packages,recovery,hearing});
+  const audioTest=hearing?await import('./integration/audio.mjs'):null;
+  if(hearing)await audioTest.observe(page);
   await page.goto('http://127.0.0.1:'+server.address().port);
   const capture=name=>page.screenshot({path:resolve(dest,name+'.png')});
   try {
@@ -69,8 +111,33 @@ try {
       return true;
     },null,{timeout:18000});
     await page.addScriptTag({content:'window.qaReset='+reset.toString()});
+    if(mode==='ink-ui') await page.evaluate(()=>{
+      entry.journey.fixedSeed=186;
+      // Verify that the real painting is decoded, not just the vector fallback.
+      window.uiSamples=[];
+      const ctx=entry.paint.pen, draw=ctx.drawImage.bind(ctx);
+      const fill=ctx.fillRect.bind(ctx);
+      window.fades={draftIn:[],draftOut:[],recordIn:[],recordOut:[]};
+      ctx.fillRect=(...args)=>{
+        if (ctx.globalCompositeOperation==='destination-in') {
+          const t=entry.book.turn;
+          const key=(Array.isArray(t.exit?.token ?? t.token)?'draft':'record')+(t.exit?'Out':'In');
+          fades[key].push(ctx.globalAlpha);
+        }
+        return fill(...args);
+      };
+      ctx.drawImage=(im,...args)=>{
+        if(im.width===900 && im.height===1000 && uiSamples.length<10)uiSamples.push(args);
+        return draw(im,...args);
+      };
+    });
+    if(mode==='ink-ui') {
+      await page.waitForFunction(()=>uiSamples.length>0,null,{timeout:4000});
+    }
+    if(hearing)await page.evaluate(()=>{entry.journey.fixedSeed=199;});
     await capture(mode+'-hall');
-    await page.touchscreen.tap(180,389);
+    if(freezeSession)await freezeSession.tap(180,469);
+    else await page.touchscreen.tap(180,469);
     await page.waitForFunction(()=>entry.run.battle.ms>=150 && !entry.loading,null,{timeout:9000});
     const stats=await page.evaluate(()=>{
       const d=cc.director.root.device,gl=d.gl;
@@ -97,11 +164,23 @@ try {
       await page.waitForTimeout(900);
       await capture(mode+'-cut');
     }
-    if(['trace','warnings','bench','campaign','reel','visual'].includes(mode)) {
+    if(['trace','warnings','bench','campaign','reel','visual','ink-ui'].includes(mode)) {
       const task=await import('./integration/'+(mode==='reel'?'trace':mode)+'.mjs');
       await task.run({page,manifest,output,capture,stats,dest,browser,reel:mode==='reel'});
     }
-    if(paired) {
+    if(['flow','flow-reel','flow-gl1'].includes(mode)) {
+      const {run}=await import('./integration/flow.mjs');
+      await run({page,output,capture,dest,reel:mode==='flow-reel'});
+    }
+    if(hearing) {
+      await audioTest.run({page,output,capture,paired,mode});
+    } else if(recovery) {
+      const {run}=await import('./integration/recovery.mjs');
+      await run({page,output,capture,errors,baseline:mode==='recovery-baseline'});
+    } else if(freeze) {
+      const {run}=await import('./integration/freeze.mjs');
+      await run({page,output,capture});
+    } else if(paired) {
       assert.deepEqual(await page.evaluate(()=>calls),['mountains','act01','ink0']);
       const {run}=await import('./integration/trace.mjs');
       await run({page,manifest,output,capture});
@@ -133,10 +212,11 @@ try {
       });
       const textures=[...requested].filter(p=>/\.(png|astc)$/.test(p));
       await output('pairs.json',{...result,textures,host:'Web + simulated wx API, actual WeChat actor and scenery files'});
-      assert.equal(packages.length,13);
+      const scenePacks=packages.filter(p=>!p.name.startsWith('snd_'));
+      assert.equal(scenePacks.length,13);
       assert.equal(result.background,'low');
       assert.equal(result.calls.filter(n=>n==='mountains').length,1);
-      assert.deepEqual(new Set(result.calls),new Set(packages.map(p=>p.name)));
+      assert.deepEqual(new Set(result.calls),new Set(scenePacks.map(p=>p.name)));
       for(let i=1;i<result.calls.length;i+=2) {
         const p=packages.findIndex(g=>g.name===result.calls[i]);
         assert.equal(p%2,0);
@@ -154,7 +234,8 @@ try {
   if(forceGL1 && errors[0]?.startsWith('Error 16405,')) errors.shift();
   assert.deepEqual(errors.slice(0,4),[]);
 } finally {
-  await browser?.close();
+  if(freezeSession)await freezeSession.close();
+  else await browser?.close();
   server.closeAllConnections();
   server.close();
 }

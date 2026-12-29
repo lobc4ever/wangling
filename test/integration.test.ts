@@ -73,7 +73,7 @@ test('opening hint, 45 degree turn, mirrored pause, stale touch, all book pages 
   assert.ok(labels().includes('开始突围'));
   j.action('collection'); labels(); j.action('back');
   j.action('settings'); labels(); j.action('left'); j.action('back');
-  tap(180,388);
+  tap(180,469);
   assert.ok(labels().includes('点在队伍后面'));
   tap(180,213);
   assert.ok(!labels().includes('点在队伍后面'));

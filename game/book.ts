@@ -1,15 +1,17 @@
-import { draft, paintBattle } from './overlay.ts';
+import { paintBattle } from './overlay.ts';
 import type { Painting } from './overlay.ts';
 import type { Part } from '../enemy-atlas/assets/Atlas/Ink.ts';
-import { draftBoxes } from './controls.ts';
+import { landing } from './ink-pages.ts';
+import { PageTurn } from './page-turn.ts';
+import { cutPaper, ink, label, paper, red, screen, silver } from './paper.ts';
+import { draftBoxes, draftConfirm } from './controls.ts';
 import type { Box, Button } from './controls.ts';
 import type { ScreenPoint } from './field.ts';
-import { WIDTH, HEIGHT } from './field.ts';
 import type { Journey, Preferences } from './journey.ts';
 import { pageOf, standings } from './standings.ts';
 import type { Row } from './standings.ts';
 
-const ink = '#182e2e', moss = '#435d56', paper = '#f4f0df', line = '#c7c8b7', light = '#e3e5d6';
+const moss = '#4d4c49', line = '#c7c7c6', light = '#e1e0dc';
 const middle = 180;
 const options: [keyof Preferences, string][] = [
   ['left', '左手操作'], ['music', '音乐'], ['sound', '音效'], ['vibrate', '震动'], ['diagnostics', '性能面板'],
@@ -30,9 +32,11 @@ function controls(j: Journey): Item[] {
   switch (j.screen) {
     case 'hall':
       return [item('primary', !j.hasSave ? '开始突围' : r.offer ? '继续择艺' : r.down ? '继续倒地选择' :
-        '继续第 ' + r.battle.stage.number + ' 关', 365, true),
-        ...pair(421, j.hasSave ? 'new' : 'collection', j.hasSave ? '新局' : '见闻', 'rank', '总榜'),
-        ...(j.hasSave ? pair(477, 'collection', '见闻', 'settings', '设置') : [item('settings', '设置', 477)])];
+        '继续第 ' + r.battle.stage.number + ' 关', 441, true,46,268),
+        item('collection','见闻',509,false,37,83),item('rank','总榜',509,false,138,83),
+        item('settings','设置',509,false,240,83),
+        ...(j.hasSave ? [item('new','新局',582,false,139,82)] : [])]
+        .map(b=>({...b,h:b.key==='primary'?56:b.key==='new'?44:72}));
     case 'settings': return [item('quality', '水墨画质　' + (j.settings.inkOff ? '关墨' : j.settings.reduced
       ? '低 · 减弱特效' : j.settings.medium ? '中' : '高') + '　›', 151, true), ...options.map(([key, text], i) =>
       item(key, text + '　　　　' + (j.settings[key] ? '开' : '关'), 203 + i * 52, j.settings[key])), back];
@@ -43,13 +47,13 @@ function controls(j: Journey): Item[] {
       ...(j.access === 'denied' || j.access === 'offline' ? [item('retry', '重试', 477)] :
         j.access === 'allowed' ? pair(477, 'prev', '上一页', 'next', '下一页') : []), back];
     case 'play':
-      if (r.summary) return [item('primary', '再战', 410, true), ...pair(466, 'rank', '总榜', 'share', '分享战绩'),
-        item('hall', '返回大厅', 522)];
+      if (r.summary) return [item('primary','再战',529,true,80,200),item('rank','总榜',580,false,28,101),
+        item('share','分享战绩',580,false,130,100),item('hall','返回大厅',580,false,231,101)];
       if (r.offer) return [
-        ...draftBoxes.map((box, i) => ({ ...item((['pick1','pick2','pick3'] as const)[i], '', box.y), ...box })),
-        item('primary', r.selected >= 0 ? '免费选这项' : '轻点选牌', 511, true, 25, 150, r.selected < 0),
-        item('video', j.pending ? '等待确认…' : '看视频全拿', 511, false, 185, 150, j.pending || !j.videoAvailable),
-        item('hall', '保存离开', 571, false, 25, 112)];
+        ...draftBoxes.map((b,i)=>({...item((['pick1','pick2','pick3'] as const)[i],'',b.y),...b})),
+        {...item('primary','免费选这项',534,true,4,180,r.selected<0),...draftConfirm},
+        item('video','看视频全拿',536,false,188,166,j.pending || !j.videoAvailable),
+        item('hall','保存离开',587,false,102,156)];
       if (r.down) return [item('settle', '直接结算', 344, true), video('看视频原地复活', 400), item('hall', '保存离开', 483)];
       if (r.battle.phase === 'paused') return [item('primary', '继续', 324, true),
         ...pair(380, 'settings', '设置', 'guide', '寒潭走位'), item('hall', '保存离开', 436), item('settle', '提前结算', 492)];
@@ -61,13 +65,22 @@ function controls(j: Journey): Item[] {
 export class Book {
   private contact?: { id: number; key: Action; screen: string };
   readonly journey: Journey;
-  constructor(journey: Journey) { this.journey = journey; }
+  private readonly turn:PageTurn;
+  private elapsed=0;
+  constructor(journey: Journey) {
+    this.journey = journey;
+    this.turn=new PageTurn(journey);
+  }
+  advanceUI(ms:number,reduced=false) {
+    this.elapsed=reduced || this.journey.run.reducedEffects || this.journey.run.ink==='off' ? 0 : this.elapsed+ms;
+    return this.turn.advance(ms,reduced);
+  }
   private locate(p: ScreenPoint) {
     return controls(this.journey).find(b => !b.disabled && p.x >= b.x && p.x <= b.x + b.w &&
       p.y >= b.y && p.y <= b.y + b.h);
   }
   press(id: number, p: ScreenPoint) {
-    if (this.contact) return;
+    if (this.contact || this.turn.locked) return;
     const j = this.journey;
     if (j.playing) j.run.press(id, p);
     else {
@@ -75,13 +88,14 @@ export class Book {
       if (target) this.contact = { id, key: target.key, screen: j.screen };
     }
   }
-  drag(id: number, p: ScreenPoint) { if (this.journey.playing) this.journey.run.drag(id, p); }
+  drag(id: number, p: ScreenPoint) { if (!this.turn.locked && this.journey.playing) this.journey.run.drag(id, p); }
   release(id: number, p: ScreenPoint) {
     const j = this.journey;
+    if (this.turn.locked) { this.cancel(id); return; }
     if (this.contact?.id === id) {
       const { key, screen } = this.contact;
       this.contact = undefined;
-      if (j.screen === screen && key === this.locate(p)?.key) j.action(key);
+      if (j.screen === screen && key === this.locate(p)?.key) this.turn.dispatch(key);
     } else if (j.playing) {
       j.run.release(id, p);
       if (j.run.battle.phase === 'paused') j.pause();
@@ -93,42 +107,63 @@ export class Book {
   }
   key(key: Button | 'back' | 'video' | 'rank' | 'hall' | 'share' | 'settle' | 'settings' | 'new') {
     const j = this.journey;
+    if (this.turn.locked) return;
+    this.contact=undefined;
     if (key === 'back') {
-      if (j.screen !== 'play') j.action('back');
-      else if (j.run.battle.phase === 'paused' && !j.run.summary) j.action('primary');
+      if (j.screen !== 'play') this.turn.dispatch('back');
+      else if (j.run.battle.phase === 'paused' && !j.run.summary) this.turn.dispatch('primary');
       else if (j.playing || j.run.battle.phase === 'countdown') j.pause();
-      else j.action('hall');
-    } else if (key === 'primary' && j.screen === 'confirm') j.action('confirm');
-    else if (key === 'primary' && j.run.down && j.screen === 'play') j.action('settle');
-    else if (j.playing || controls(j).some(b => b.key === key && !b.disabled)) j.action(key);
+      else this.turn.dispatch('hall');
+    } else if (key === 'primary' && j.screen === 'confirm') this.turn.dispatch('confirm');
+    else if (key === 'primary' && j.run.down && j.screen === 'play') this.turn.dispatch('settle');
+    else if (j.playing || controls(j).some(b => b.key === key && !b.disabled)) this.turn.dispatch(key);
   }
-  background() { this.cancel(); this.journey.background(); }
+  background() { this.cancel(); this.turn.background(); this.journey.background(); }
 
   paint(p: Painting, hero?:Part[]) {
     const j = this.journey, run = j.run, b = run.battle;
-    const pick = j.screen === 'play' && run.offer && !run.summary;
-    if (j.screen === 'play' && !run.summary && (b.phase === 'battle' || b.phase === 'countdown')) {
+    if (this.turn.draw(p)) {
+      if (!this.turn.locked) {
+        this.pressFeedback(p);
+        const message=j.storageError || j.message;
+        if (message) {
+          const y=run.summary?501:513;
+          p.rect(rect(15,y-11,330,22),ink);
+          label(p,message,180,y,12,'#ffad9d','body',325);
+        }
+      }
+      return;
+    }
+    if (j.screen==='hall') {
+      landing(p,j,controls(j)[0].text,this.elapsed);
+      this.pressFeedback(p);
+      return;
+    }
+    if (j.screen === 'play' && (b.phase === 'battle' || b.phase === 'countdown')) {
       paintBattle(p, run, hero);
       return;
     }
-    if (pick) draft(p, run, false);
-    else {
-      p.rect(rect(0, 0, WIDTH, HEIGHT), '#10202091');
-      p.rect(rect(14, 42, 332, 562), paper, 10);
-      p.rect(rect(24, 51, 312, 2), moss);
-      p.rect(rect(24, 594, 312, 1), line);
-      this.page(p);
-    }
+    p.rect(screen, '#080808ba');
+    cutPaper(p,rect(14,42,332,562),paper,ink,3);
+    cutPaper(p,rect(19,47,322,552),'#00000000','#969696');
+    p.rect(rect(155,57,50,2),red);
+    this.page(p);
     for (const box of controls(j)) {
-      if (!box.text) continue;
       const dark = box.strong && !box.disabled;
-      p.rect(box, box.disabled ? (pick ? '#364443' : light) : dark ? ink : pick ? '#52645c' : '#dce1d1', 6);
-      p.text(box.text, box.x + box.w / 2, box.y + box.h / 2, 16,
-        box.disabled ? (pick ? '#c0cac3' : moss) : dark || pick ? paper : ink, 'center');
+      cutPaper(p,box,box.disabled?light:dark?ink:'#e9e8e5',dark?ink:'#a0a09d');
+      label(p,box.text,box.x+box.w/2,box.y+box.h/2,16,
+        box.disabled ? moss : dark ? paper : ink,'body',box.w-12);
     }
-    const hint = j.storageError || j.message || ((pick || (run.down && j.screen === 'play')) && !j.videoAvailable
+    this.pressFeedback(p);
+    const hint=j.storageError || j.message || (run.down && j.screen==='play' && !j.videoAvailable
       ? '视频暂不可用' : j.host.demo ? '本地模拟' : '');
-    if (hint) p.text(hint, pick ? 245 : middle, pick ? 592 : 618, 11, paper, 'center');
+    if (hint) label(p,hint,middle,618,11,silver);
+  }
+
+  private pressFeedback(p:Painting) {
+    if (!this.contact) return;
+    const active=controls(this.journey).find(b=>b.key===this.contact!.key);
+    if (active) p.rect(active,'#10101044',8);
   }
 
   private page(p: Painting) {
@@ -143,26 +178,7 @@ export class Book {
       p.text(label, 46, y, 14, moss);
       p.text(value, 314, y, 15, ink, 'right');
     };
-    if (j.screen === 'hall') {
-      center('山　河　卷', 86, 13, moss);
-      center('雁 津 关', 132, 39);
-      // Layered ridgelines, rising sun and the ferry heading for the pass.
-      p.rect(rect(218, 168, 46, 46), '#cec9aa', 23);
-      for (let i = 0; i < 3; i++) {
-        const ridge = Array.from({ length: 143 }, (_, n) => {
-          const x = n / 142;
-          return { x: 38 + n * 2, y: 226 + 12 * i - 58 * Math.abs(x - 0.5)
-            + Math.sin(x * 17 + i * 4) * 10 + Math.cos(x * 43 + i) * 4 + Math.sin(n) * 2 };
-        });
-        for (const point of ridge) p.rect(rect(point.x, point.y, 2.1, 262 - point.y), ['#c8d0bd','#99ad9e','#566f65'][i]);
-      }
-      for (let i = 0; i < 6; i++) p.rect(rect(60 + (i * 61 % 188), 268 + i * 4, 52 - i * 4, 1), '#9cab96');
-      p.path([{x:147,y:278},{x:155,y:282},{x:191,y:282},{x:198,y:277}], ink, 3);
-      p.path([{x:167,y:277},{x:172,y:264},{x:188,y:286}], ink, 2);
-      center(j.hasSave ? b.stage.name + '　·　' + r.total + ' 分' : '点地连斩　·　划动弦月　·　双点闪身', 309, 13);
-      center(j.best ? '个人最佳　' + j.best.total + ' 分　/　' + j.best.cleared + ' 关' : '按住蓄力，松手出刀', 337, 13, moss);
-      center(j.hasSave ? '第 ' + b.stage.number + ' 关　 /　 ' + b.stage.name : '初 渡　 /　 松江古渡', 562, 11, moss);
-    } else if (j.screen === 'confirm') {
+    if (j.screen === 'confirm') {
       heading('开始新局');
       center(b.stage.name + '　·　' + r.total + ' 分', 231, 20);
       center('要先结算本局，再从古渡出发吗？', 296);
@@ -214,16 +230,6 @@ export class Book {
         offline: '网络不可用，恢复后将重试', loading: '正在读取…', allowed: '还没有好友成绩' })[j.access], 263, 14, moss);
       if (page.own) row(page.own, 392, true);
       center(page.tip + (page.pages > 1 ? '　' + (page.index + 1) + '/' + page.pages : ''), 437, 13, moss);
-    } else if (r.summary) {
-      const s = r.summary;
-      heading(s.outcome === 'won' && !r.offer ? '初渡已通' : '本局结算',
-        b.fallenTo ? '倒地于' + b.fallenTo + ' · 第 ' + b.stage.number + ' 关' : b.stage.name);
-      center(s.total.toLocaleString('zh-CN') + ' 分', 171, 25);
-      center(j.personal, 201, 12, moss);
-      ['击破', '连击', '技巧', '清关'].forEach((name, i) =>
-        stat(name, String([s.parts.kills, s.parts.combo, s.parts.skill, s.parts.clear][i]), 233 + 26 * i));
-      center('已清 ' + s.cleared + ' 关　·　最高 ' + s.bestChain + ' 连　·　' + Math.floor(s.ms / 1000) + ' 秒', 349, 14);
-      center(j.links.join(' · ') || '暂无联动', 379, 13, moss);
     } else {
       heading(r.down ? '行者倒地' : '暂歇', '第 ' + b.stage.number + ' 关　·　' + b.stage.name);
       center(r.total + ' 分', 180, 25);

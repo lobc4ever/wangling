@@ -55,7 +55,7 @@ try {
     globalThis.PerfTelemetry = PerfTelemetry;
     globalThis.qaReset = ${reset.toString()};
   }` });
-  await page.touchscreen.tap(180, 389);
+  await page.touchscreen.tap(180, 469);
   await page.waitForFunction(() => cc.director.getScene().getChildByName('Main Camera')
     .getComponent('CourtyardEntry').run.battle.phase === 'battle');
   const sample = await page.evaluate(async () => {

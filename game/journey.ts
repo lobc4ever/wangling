@@ -1,6 +1,7 @@
 import { CourtyardRun } from './controls.ts';
 import type { Button, RunEvents, RunResult } from './controls.ts';
-import type { BattleResult, Cue } from './battle.ts';
+import { recordings } from './audio-mode.ts';
+import type { BattleResult, Cue, CourtyardBattle, Effect } from './battle.ts';
 import { linked, PAIRS, seededRandom } from './cards.ts';
 import type { Stage } from './waves.ts';
 import { ENEMIES } from './waves.ts';
@@ -20,10 +21,16 @@ export interface Host {
   friends?: PlayerScore[];
   share?: (text: string) => void;
   demo?: boolean;
-  feedback?: (settings: Preferences, cue: Cue | 'play' | 'pause', broken?: boolean) => void;
+  feedback?: {
+    (settings: Preferences, cue: Cue | 'play' | 'pause', broken?: boolean,
+      scene?: CourtyardBattle, cut?: Effect): void;
+    unlock?(settings: Preferences): void;
+    setVisible?(visible: boolean): void;
+    dispose?(): void;
+  };
 }
 export const SAVE_KEY = 'yanjin.journey.v1';
-const defaults = { left: false, reduced: false, medium: false, inkOff: false, diagnostics: false, music: false, sound: true, vibrate: true };
+const defaults = { left: false, reduced: false, medium: false, inkOff: false, diagnostics: false, music: recordings, sound: true, vibrate: true };
 export type Preferences = typeof defaults;
 type Screen = 'hall' | 'play' | 'confirm' | 'rank' | 'settings' | 'guide' | 'collection' | 'share';
 type Checkpoint = ReturnType<CourtyardRun['snapshot']>;
@@ -48,6 +55,7 @@ export class Journey {
   screen: Screen = 'hall';
   best: RecordScore | null = null;
   personal = '';
+  previousBest: RecordScore | null = null;
   message = '';
   storageError = '';
   settings = { ...defaults };
@@ -107,9 +115,15 @@ export class Journey {
   private makeRun() {
     const random = seededRandom(this.seed);
     for (let i = 0; i < this.draws; i++) random();
-    return new CourtyardRun(this.events.onResult, () => { this.draws++; return random(); }, {
+    return new CourtyardRun(result => {
+      // Commands as well as the update tick can finish the wave.
+      this.host.feedback?.(this.settings, 'pause', undefined, this.run.battle);
+      this.events.onResult?.(result);
+    }, () => { this.draws++; return random(); }, {
       onDraft: this.events.onDraft,
-      onSignal: (cue, broken) => this.host.feedback?.(this.settings, cue, broken),
+      onSignal: (cue, broken, cut) => {
+        if (!this.hidden) this.host.feedback?.(this.settings, cue, broken, this.run.battle, cut);
+      },
       onDown: () => this.save(),
       onCheckpoint: () => this.save(),
       onFinish: result => this.finish(result),
@@ -147,6 +161,7 @@ export class Journey {
   private finish(result: RunResult) {
     if (!this.active) return;
     this.cancelVideo();
+    this.previousBest = this.best;
     const score = { id: this.active, total: result.total, cleared: result.cleared };
     this.personal = !this.best || compare(score, this.best) < 0 ? '刷新个人最佳'
       : compare(score, this.best) === 0 ? '追平个人最佳' : '距个人最佳' + gap(score, this.best);
@@ -245,11 +260,14 @@ export class Journey {
     else this.sync();
   }
   background() {
+    if (this.hidden) return;
     this.hidden = true;
     this.pause();
+    this.host.feedback?.setVisible?.(false);
   }
   foreground() {
     this.hidden = false;
+    this.host.feedback?.setVisible?.(true);
     this.sync();
   }
   pause() {
@@ -259,6 +277,7 @@ export class Journey {
   }
   dispose() {
     this.background();
+    this.host.feedback?.dispose?.();
     this.cancelVideo();
     this.accessToken++;
   }
@@ -269,17 +288,18 @@ export class Journey {
     if (battle.phase !== 'battle' && battle.phase !== 'countdown') return;
     this.run.update(ms);
     if (!this.playing) {
-      this.host.feedback?.(this.settings, 'pause');
+      this.host.feedback?.(this.settings, 'pause', undefined, battle);
       return;
     }
     for (const e of battle.enemies) this.seen.add(ENEMIES[e.kind].name);
-    this.host.feedback?.(this.settings, 'play');
+    this.host.feedback?.(this.settings, 'play', undefined, battle);
     if (battle.ms - this.lastSave >= 2000) this.save();
   }
 
   action(key: Button | 'quality' | 'new' | 'confirm' | 'settle' | 'video' | 'hall' | 'rank' | 'back' | 'settings' |
     'guide' | 'collection' | 'share' | 'send' | 'retry' | 'prev' | 'next' | keyof Preferences) {
     if (this.hidden) return;
+    this.host.feedback?.unlock?.(this.settings);
     const run = this.run;
     if (key === 'back' && this.screen !== 'play') {
       this.accessToken++;

@@ -10,7 +10,7 @@ export class CanvasPainting implements Painting {
   readonly worldSkills = true;
   readonly node: Node;
   private readonly canvas = document.createElement('canvas');
-  private readonly pen: CanvasRenderingContext2D;
+  readonly pen: CanvasRenderingContext2D;
   private readonly texture = new Texture2D();
   private readonly frame = new SpriteFrame();
   constructor(root: Node, density: number) {

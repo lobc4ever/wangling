@@ -1,11 +1,11 @@
 import { Batch, Frame, V, View, Quality, PI, TAU, MIST, identity, clamp, fract, smooth } from './Geometry';
 import { SITES, JOINTS, TURNS, PROFILE } from './RigData';
+import { InkFlow } from './Flow';
+
+const hip = JOINTS.indexOf('Pelvis'),
+    chest = JOINTS.indexOf('Chest');
 
 const { sin, cos, max, min, sqrt } = Math;
-const NS = 98,
-    SOURCES = 110,
-    STRIDE = SOURCES * 3,
-    SAMPLES = 128;
 const STREAMS = [
     // source ring, number of sites, radius, concentration
     [44, 10, 0.179, 0.82],
@@ -19,6 +19,12 @@ const STREAMS = [
     [0, 16, 0.099, 0.56],
     [0, 16, 0.099, 0.56],
 ];
+const NS = 98,
+    GRIP = NS + STREAMS.length,
+    TIP = GRIP + 1,
+    SOURCES = TIP + 1,
+    STRIDE = SOURCES * 3,
+    SAMPLES = 128;
 const WATER_STEPS = [48, 144, 252],
     EDGE_STEPS = [24, 60, 100];
 export const FIELD_METRES = 7.2;
@@ -128,7 +134,7 @@ class History {
             const k = i * 9;
             joints[SITES[k]].point(p, SITES[k + 1], SITES[k + 2], SITES[k + 3]).save(a, 3 * i);
         }
-        for (let j = 0; j < 10; j++) {
+        for (let j = 0; j < STREAMS.length; j++) {
             const row = STREAMS[j],
                 n = row[1];
             p.set(0, 0, 0);
@@ -140,7 +146,7 @@ class History {
         }
         for (let j = 0; j < 2; j++) {
             edgeAt(p, j);
-            edge.point(p, p.x, p.y, p.z).save(a, (108 + j) * 3);
+            edge.point(p, p.x, p.y, p.z).save(a, (GRIP + j) * 3);
         }
         const dt = now - this.time;
         const dx = root.origin.x - this.x,
@@ -222,6 +228,7 @@ export class Water {
     private readonly pos = new V();
     private readonly dir = new V();
     private readonly history = new History();
+    private readonly flow: InkFlow;
     private roll = 0;
     private impact = 0;
     private seconds = 0;
@@ -234,6 +241,7 @@ export class Water {
         private readonly ink: Batch,
         private readonly view: View,
     ) {
+        this.flow = new InkFlow(view);
         // Every field parcel, including slash droplets, is one independent quad.
         // Topology and UVs are constant across all LODs, even at birth seams.
         if (batch.capacity < 4 * MAX_PARCELS || batch.indices16.length < 6 * MAX_PARCELS)
@@ -250,27 +258,70 @@ export class Water {
     }
     reset() {
         this.history.reset();
+        this.flow.reset();
         this.clear();
     }
     clear() {
         this.batch.reset();
         this.count = this.mistCount = 0;
     }
-    begin(pose: HeroPose, ms: number, clip: string, elapsedMs: number, speed: number, q: Quality) {
+    begin(
+        pose: HeroPose,
+        ms: number,
+        clip: string,
+        elapsedMs: number,
+        speed: number,
+        q: Quality,
+        chargeAt?: number | null,
+    ) {
         this.clear();
         this.seconds = ms / 1000;
         this.history.record(pose, this.seconds, speed);
         this.floorY = pose.root.origin.y;
         this.origin.copy(pose.root.origin).shift(0, 0.9, 0);
         this.ink.frame = identity;
-        if (q === 'off') return;
+        if (q === 'off') {
+            // Keep the original drop history across a quality toggle, but
+            // never draw a new current back to a previously hidden pose.
+            this.flow.reset();
+            return;
+        }
         this.lod = q === 'high' ? 2 : q === 'medium' ? 1 : 0;
         this.roll = clip === 'Roll' ? smooth(elapsedMs, 75, 180) * (1 - smooth(elapsedMs, 340, 560)) : 0;
         this.impact = clip === 'Recoil' ? smooth(elapsedMs, 25, 90) * (1 - smooth(elapsedMs, 103, 530)) : 0;
-        for (let j = 0; j < 10; j++) this.stream(j);
+        for (let j = 0; j < STREAMS.length; j++) this.stream(j);
         this.drops(pose);
         this.edge(pose.edge);
+        // Mist samples original emission positions and tangents. Redirect
+        // the connected streams only after the last free particle is born.
         this.mist(pose);
+
+        const p = this.flow.pose;
+        p.yaw = Math.atan2(pose.root.forward.x, pose.root.forward.z);
+        p.waist.copy(pose.joints[hip].origin);
+        p.chest.copy(pose.joints[chest].origin);
+        p.grip.load(this.history.current, GRIP * 3);
+        p.tip.load(this.history.current, TIP * 3);
+        this.flow.update(ms, clip, elapsedMs, speed, q, this.floorY, chargeAt);
+        this.followCurrent();
+    }
+    private followCurrent() {
+        const n = WATER_STEPS[this.lod];
+        for (let j = 0; j < 4; j++) {
+            for (let i = j * n; i < (j + 1) * n; i++) {
+                const lane = i % 4;
+                if (lane === 3) continue; // airborne, already on a ballistic path
+                const k = i * 6;
+                const sample = this.flow.sample(j, lane, this.paint[k + 4]);
+                sample.point.save(this.sites, i * 3);
+                sample.tangent.save(this.axes, i * 3);
+                // Narrow the two branches and stretch along the tangent.
+                // Leave mass, pigment, reflection and age untouched.
+                const width = this.paint[k] * (0.72 + 3.4 * sample.radius);
+                this.paint[k] = j & 1 ? 0.31 * width + 0.11 * sample.radius : 0.55 * width + 0.16 * sample.radius;
+                this.paint[k + 5] = (j & 1 ? 5 : 2.8) * (this.lod ? 1 : 1.6);
+            }
+        }
     }
     put(
         p: V,
@@ -431,7 +482,10 @@ export class Water {
                 seeds[at + 5] *
                 (1 - 0.43 * front);
             const vol = lane === 0 ? 0.278 : lane === 1 ? 0.085 : 0.105;
-            const r = width * (0.27 + 0.73 * sqrt(taper)) * (high ? 0.92 : 1);
+            // Thin the connected sleeve and heel traces along their own
+            // motion. The detached lane keeps the original radius and drag.
+            const limb = isHand || foot;
+            const r = width * (0.27 + 0.73 * sqrt(taper)) * (high ? 0.92 : limb ? 0.45 : 1);
             const highlight = seeds[at + 6],
                 pigment = seeds[at + 7];
             const amount = drop
@@ -447,7 +501,7 @@ export class Water {
                 pigment,
                 highlight,
                 age,
-                drop ? 0.85 : 1.29,
+                drop ? 0.85 : limb ? 3.15 : 1.29,
             );
         }
         // Never connect across a birth seam.
@@ -511,8 +565,8 @@ export class Water {
             n = EDGE_STEPS[this.lod],
             clock = PI * this.seconds;
         if (this.count + n * (this.lod ? 8 : 4) > MAX_PARCELS) throw Error('SJ08 edge pool exhausted');
-        const root = h.lag(this.tmp, 108, 0.038, 1),
-            tip = h.lag(this.tmp2, 109, 0.038, 1);
+        const root = h.lag(this.tmp, GRIP, 0.038, 1),
+            tip = h.lag(this.tmp2, TIP, 0.038, 1);
         const lanes = this.lod ? 4 : 2;
         for (let strand = 0; strand < 2; strand++) {
             // The three continuous lanes share the profile, drift and flow
@@ -544,6 +598,7 @@ export class Water {
                     const drift = this.delta.mix(root, tip, u);
                     const speed = drop ? smooth(drift.length(), 0.05, 0.8) : 0;
                     const profile = edgeAt(this.tmp3, u);
+                    if (!drop) bone.point(this.anchor, profile.x, profile.y, profile.z);
                     const z = profile.z + 0.043 * sin(17 * u - clock + 2 * strand) * arc + 0.09 * age;
                     const power = drop ? 0 : 0.065 + 1.22 * smooth(swell, 0.11, 0.85);
                     const fade = !drop && strand ? 0.58 + 0.24 * sin(13 * u + 2 * clock) : 1;
@@ -577,7 +632,13 @@ export class Water {
                                 : 0.078;
                         data[k + 3] = lane === 2 ? 0.92 : 0.08;
                         data[k + 4] = u;
-                        data[k + 5] = drop ? 0.46 : 1.07;
+                        data[k + 5] = drop ? 0.46 : 3.16;
+                        if (!drop) {
+                            // Keep a narrow helix close to the moving edge.
+                            // Free spray keeps its full ballistic departure.
+                            p.mix(p, this.anchor, 0.58);
+                            data[k] *= 0.38;
+                        }
                         p.y = max(this.floorY + 0.024, p.y);
                         p.save(this.sites, id * 3);
                     }

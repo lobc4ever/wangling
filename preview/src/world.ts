@@ -8,6 +8,7 @@ import { trailingInk } from '../../game/brush.ts';
 import { Wake,stamps } from '../../game/wake.ts';
 import { InkParticles } from '../../game/ink-particles.ts';
 import { Landscape } from './landscape.ts';
+import { PreviewFlow } from './flow.ts';
 import { landscape } from '../../game/scenery.ts';
 import { atlasMotion, castOnScreen } from '../../game/pose.ts';
 import type { Pose } from '../../game/pose.ts';
@@ -132,7 +133,8 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
   shade.forceSinglePass=true;
   const ribbon=new T.Mesh(band,shade);
   ribbon.frustumCulled=false;ribbon.renderOrder=-1;
-  scene.add(player,bloom,ribbon);
+  const flow=new PreviewFlow();
+  scene.add(player,bloom,ribbon,flow.mesh);
   const enemies = new Map<number, Unit>();
   const pool = new Map<EnemyKind, Unit[]>();
   const actors = new Map<AtlasEnemy, ReturnType<typeof carve>>();
@@ -207,6 +209,7 @@ export async function makeWorld(canvas: HTMLCanvasElement) {
       const front=view.front(body);
       drawParts(player,front);
       drawParts(bloom,run.reducedEffects||run.ink!=='high'?[]:modelWash(front));
+      flow.draw(run,hero.history[0],previous!==b);
       const cast = castOnScreen(b,run.reducedEffects);
       const visible = new Set(cast.map(item=>item.enemy.id));
 

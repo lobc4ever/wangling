@@ -101,9 +101,9 @@ def sync(out,rig=None):
             raise ValueError('Invalid or oversized ink UI atlas')
         (a/'Courtyard/game/ink-source.ts').write_text(
             'export const inkSource: string = '+json.dumps(url)+';\n',encoding='ascii')
-    shutil.copy2(ROOT/'docs/MUT-317.md',out/'README.md')
+    shutil.copy2(ROOT/'docs/MUT-318.md',out/'README.md')
     (out/'docs').mkdir(exist_ok=True)
-    for doc in ['MUT-260.md','MUT-308.md','MUT-311.md','MUT-317.md']:
+    for doc in ['MUT-260.md','MUT-308.md','MUT-311.md','MUT-317.md','MUT-318.md']:
         shutil.copy2(ROOT/'docs'/doc,out/'docs'/doc)
 
 if __name__=='__main__':

@@ -310,3 +310,33 @@
  }
 
  checkPalIntegrity<typeof import('pal/pacer')>(withImpl<typeof import('./pacer-minigame')>());
+--- a/cocos/serialization/ccon.ts
++++ b/cocos/serialization/ccon.ts
+@@ -22,6 +22,7 @@
+  THE SOFTWARE.
+ */
+
++import zlib from '../../external/compression/zlib.min';
+ import { getError, cclegacy } from '../core';
+ import { notepackDecode } from '../../external/deserialize/notepack_decode';
+ import { notepackEncode } from '../../external/deserialize/notepack_encode';
+@@ -84,6 +85,19 @@
+ }
+
+ export function decodeCCONBinary (bytes: Uint8Array): CCON {
++    // Private WeChat builds store large actor tracks as a zlib stream.
++    // Expand a single track only at decode time, then run normal CCON validation.
++    if (bytes.length >= 8 && new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true) === 0x315A4A59) {
++        const length = new DataView(bytes.buffer, bytes.byteOffset + 4, 4).getUint32(0, true);
++        if (length < 16 || length > 1048576) {
++            throw new Error('Invalid YJZ1 size');
++        }
++        const stream = new zlib.Inflate(bytes.subarray(8), { bufferSize: length, verify: true, resize: true });
++        bytes = stream.decompress();
++        if (bytes.byteLength !== length) {
++            throw new Error('Invalid YJZ1 data');
++        }
++    }
+     if (bytes.length < 16) {
+         throw new InvalidCCONError(getError(13102));
+     }

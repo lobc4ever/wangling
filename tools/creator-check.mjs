@@ -7,7 +7,8 @@ import {reset} from './folio-scenes.mjs';
 const [folder,pw,dest,mode='smoke',manifest,wxDir]=process.argv.slice(2);
 const root=resolve(folder);
 const recovery=['recovery','recovery-gl1','recovery-baseline'].includes(mode);
-const paired=mode==='pairs'||mode==='pairs-gl1'||recovery;
+const hearing=mode==='audio'||mode==='audio-pairs';
+const paired=mode==='pairs'||mode==='pairs-gl1'||mode==='audio-pairs'||recovery;
 const freeze=mode==='freeze'||mode==='freeze-gl1';
 const forceGL1=mode==='gl1'||mode==='pairs-gl1'||mode==='recovery-gl1'||mode==='freeze-gl1';
 const packages=paired?JSON.parse(await readFile(resolve(wxDir,'game.json'),'utf8')).subpackages:[];
@@ -20,7 +21,7 @@ const server=createServer(async(req,res)=>{
   try {
     const path=decodeURIComponent(new URL(req.url,'http://127.0.0.1').pathname);
     if(path==='/favicon.ico') return res.writeHead(204).end();
-    const base=paired && /^\/assets\/(act\d{2}|mountains)\//.test(path)?resolve(wxDir):root;
+    const base=paired && /^\/(assets\/(act\d{2}|mountains)|audio)\//.test(path)?resolve(wxDir):root;
     const f=resolve(base,'.'+(path==='/'?'/index.html':path));
     if(!f.startsWith(base+sep)) throw Error('path');
     if(base!==root)requested.add(path);
@@ -53,7 +54,7 @@ try {
       constructor(...args){super(...args);window.lastAudio=this;}
     };
   });
-  if(paired) await page.addInitScript(({groups,recovery})=>{
+  if(paired) await page.addInitScript(({groups,recovery,hearing})=>{
     window.calls=[];
     window.GameGlobal={yanjin:{paired:true}};
     window.wx={
@@ -67,6 +68,19 @@ try {
         fetch('/'+g.root+'game.js').then(r=>r.ok?success():fail(Error(name)),fail);
       },
     };
+    if(hearing) {
+      wx.createWebAudioContext=()=>new AudioContext();
+      wx.getFileSystemManager=()=>({
+        readFile({filePath,success,fail}) {
+          const group=groups.find(g=>filePath.startsWith(g.root));
+          if(!group || !calls.includes(group.name))return fail(new Error('Unloaded audio '+filePath));
+          fetch('/'+filePath).then(async r=>{
+            if(!r.ok)throw Error(filePath);
+            success({data:await r.arrayBuffer()});
+          }).catch(fail);
+        }
+      });
+    }
     if(recovery) {
       const events={Hide:new Set(),Show:new Set(),NetworkStatusChange:new Set()};
       for(const [name,listeners] of Object.entries(events)) {
@@ -83,7 +97,9 @@ try {
       wx.getNetworkType=({success})=>success({networkType:navigator.onLine?'wifi':'none'});
       wx.createWebAudioContext=()=>window.audio=new AudioContext();
     }
-  },{groups:packages,recovery});
+  },{groups:packages,recovery,hearing});
+  const audioTest=hearing?await import('./integration/audio.mjs'):null;
+  if(hearing)await audioTest.observe(page);
   await page.goto('http://127.0.0.1:'+server.address().port);
   const capture=name=>page.screenshot({path:resolve(dest,name+'.png')});
   try {
@@ -118,6 +134,7 @@ try {
     if(mode==='ink-ui') {
       await page.waitForFunction(()=>uiSamples.length>0,null,{timeout:4000});
     }
+    if(hearing)await page.evaluate(()=>{entry.journey.fixedSeed=199;});
     await capture(mode+'-hall');
     if(freezeSession)await freezeSession.tap(180,469);
     else await page.touchscreen.tap(180,469);
@@ -151,7 +168,9 @@ try {
       const task=await import('./integration/'+(mode==='reel'?'trace':mode)+'.mjs');
       await task.run({page,manifest,output,capture,stats,dest,browser,reel:mode==='reel'});
     }
-    if(recovery) {
+    if(hearing) {
+      await audioTest.run({page,output,capture,paired,mode});
+    } else if(recovery) {
       const {run}=await import('./integration/recovery.mjs');
       await run({page,output,capture,errors,baseline:mode==='recovery-baseline'});
     } else if(freeze) {
@@ -189,10 +208,11 @@ try {
       });
       const textures=[...requested].filter(p=>/\.(png|astc)$/.test(p));
       await output('pairs.json',{...result,textures,host:'Web + simulated wx API, actual WeChat actor and scenery files'});
-      assert.equal(packages.length,13);
+      const scenePacks=packages.filter(p=>!p.name.startsWith('snd_'));
+      assert.equal(scenePacks.length,13);
       assert.equal(result.background,'low');
       assert.equal(result.calls.filter(n=>n==='mountains').length,1);
-      assert.deepEqual(new Set(result.calls),new Set(packages.map(p=>p.name)));
+      assert.deepEqual(new Set(result.calls),new Set(scenePacks.map(p=>p.name)));
       for(let i=1;i<result.calls.length;i+=2) {
         const p=packages.findIndex(g=>g.name===result.calls[i]);
         assert.equal(p%2,0);

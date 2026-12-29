@@ -105,11 +105,15 @@ def main(project, dst, flags):
     groups.append(dict(name=NAME, root='assets/'+NAME+'/native/'))
     entry = built / 'native/game.js'
     entry.write_bytes(b'// ink stages\n')
+    sys.path.insert(0, str(ROOT/'tools'))
+    import audio_bank
+    audio_bank.package(project, dst, groups)
     save(out / 'game.json', game)
     sizes = audit(out, groups)
     total = sum(sizes.values())
     delta = total - BASE
-    assert len(groups) == 13 and len(sizes) == 14 and sizes[NAME] == entry.stat().st_size + sum(r['total'] for r in rows)
+    expected = 19 if (project/'pipeline/audio').exists() else 13
+    assert len(groups) == expected and len(sizes) == expected+1 and sizes[NAME] == entry.stat().st_size + sum(r['total'] for r in rows)
     # The two generated splash PNGs live outside assets/ and have no ASTC.
     pairs = {f.with_suffix('.png') for f in out.rglob('*.astc')}
     assert len(pairs) == 18 and pairs == set((out/'assets').rglob('*.png'))

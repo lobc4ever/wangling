@@ -20,8 +20,8 @@ export interface Effect {
   degrees?: number; contacts?: Contact[]; beat?: number; from?: Point; hold?: number;
 }
 export type Cue = 'hit' | 'dodge' | 'guard' | 'roll' | 'ready' | 'wind' | 'light' | 'backhand'
-  | 'heavy' | 'execute' | 'shock' | 'echo' | 'warning';
-export type Signal = (cue: Cue, broken?: boolean) => void;
+  | 'heavy' | 'execute' | 'shock' | 'echo' | 'warning' | 'pickup' | 'upgrade';
+export type Signal = (cue: Cue, broken?: boolean, cut?: Effect) => void;
 export const CRESCENT_DEGREES = 140;
 const AUTO = [
   { damage: 13, radius: 1.7, interval: 240, hold: 16 },
@@ -654,8 +654,8 @@ export class CourtyardBattle {
     const hits = cut.contacts!;
     cut.hold = hits.length ? hold : 0;
     if (primary) this.action = cut;
-    if (hits.length) this.signal?.(hits.every(c => c.blocked) ? 'guard' : cue, hits.some(c => c.killed));
-    else if (primary) this.signal?.('wind');
+    if (hits.length) this.signal?.(hits.every(c => c.blocked) ? 'guard' : cue, hits.some(c => c.killed), cut);
+    else if (primary) this.signal?.('wind', undefined, cut);
   }
 
   private damage(enemy: Enemy, damage: number, cast: Cast, segment?: Segment) {

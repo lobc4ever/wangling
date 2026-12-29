@@ -205,6 +205,10 @@ export class CourtyardRun {
   claimOffer(offer: readonly Pick[], index: number | 'all') {
     const before = this.ranks;
     if (this.summary || this.battle.phase !== 'won' || !this.draft.claim(offer, index)) return false;
+    // Only a committed selection plays. A multi-pick has one sound, with rank-ups taking priority.
+    const awarded = index === 'all' ? offer : [offer[index]];
+    const upgraded = awarded.some(p => p.kind === 'card' && before[p.id] > 0);
+    this.events.onSignal?.(upgraded ? 'upgrade' : 'pickup');
     this.pendingLink = PAIRS.filter(pair => !linked(before, pair) && linked(this.ranks, pair))
       .map(pair => pair.name + ' · ' + pair.hint).join(' / ');
     this.cancel();

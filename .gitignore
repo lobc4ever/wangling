@@ -1,6 +1,7 @@
 node_modules/
 dist/
 preview/public/models/
+preview/public/audio/
 creator-playtest*/
 candidate*/
 *.local.zip

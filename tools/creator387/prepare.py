@@ -10,6 +10,7 @@ import zipfile
 ARCHIVE = 'a592d6aa7890da5e4efcb650222ead3f3b4c2704d5ae6b2301a4c840b7ed12d2'
 ENGINE = Path('resources/resources/3d/engine')
 OUTPUTS = {
+    'cocos/serialization/ccon.ts': '630a8336322b299eba529871a2dca3db1de0fb13e7ced5a3316173228174f38f',
     'cocos/rendering/custom/define.ts': 'fe6e5a0c138baf30a1e21a18e916b0a44728478374f20d60357dcbf34ffccfb1',
     'cocos/rendering/custom/web-pipeline-types.ts': '5bc0c75dae1ac6d02d0c8aeb8adb9ba7b238a9751db5f9c0bb57ff2be3f7871a',
     'pal/pacer/pacer-web.ts': '88af79d8d96fb54029d616922cae9ee4b35947a7acc779a60a546453e502766e',

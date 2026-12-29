@@ -1,9 +1,8 @@
-import { Batch, View, V, Quality, FLOW, BEAD, PI, clamp, fract, smooth, pulse, identity } from './Geometry';
+import { View, V, Quality, PI, clamp, smooth, pulse } from './Geometry';
 
 const { sin, cos, exp, max, min, sqrt } = Math;
-const STEPS = [22, 38, 56],
-    SPRAY = [6, 13, 22];
-const ANCHORS = ['waist', 'chest', 'palm', 'rightFoot', 'leftFoot', 'grip', 'tip', 'bladeSide'] as const;
+const STEPS = [22, 38, 56];
+const ANCHORS = ['waist', 'chest', 'grip', 'tip'] as const;
 type Anchor = (typeof ANCHORS)[number];
 
 /** World-space points after skeletal blending. The preview supplies the same
@@ -11,12 +10,8 @@ type Anchor = (typeof ANCHORS)[number];
 class Pose {
     readonly waist = new V();
     readonly chest = new V();
-    readonly palm = new V();
-    readonly rightFoot = new V();
-    readonly leftFoot = new V();
     readonly grip = new V();
     readonly tip = new V();
-    readonly bladeSide = new V(1, 0, 0);
     yaw = 0;
     ms = 0;
     run = 0;
@@ -99,30 +94,27 @@ class Knot {
     readonly tangent = new V();
     radius = 0;
     phase = 0;
-    alpha = 0;
 }
 
-/** Continuous open streams with a translucent wash, split tips and tangent
- * spray. Only the strip width faces the camera. Depth comes from the rig. */
+/** Two centre lines for the original four waist/shoulder streams. The
+ * detached particles, ink density and colours belong to the emitter. */
 export class InkFlow {
     readonly pose = new Pose();
     private readonly wake = new Wake();
-    private readonly path = Array.from({ length: max(...STEPS) + 1 }, () => new Knot());
-    private readonly a = new V();
-    private readonly b = new V();
-    private readonly d = new V();
-    private readonly p = new V();
-    private lod = 0;
+    private readonly paths = [0, 1].map(() => Array.from({ length: max(...STEPS) + 1 }, () => new Knot()));
+    private readonly knot = new Knot();
+    private steps = 0;
     private clock = 0;
     private floor = 0;
-    constructor(
-        private readonly g: Batch,
-        private readonly view: View,
-    ) {}
+    constructor(private readonly view: View) {}
+    get resolution() {
+        return this.steps;
+    }
     reset() {
         this.wake.reset();
+        this.steps = 0;
     }
-    draw(
+    update(
         ms: number,
         clip: string,
         elapsed: number,
@@ -135,30 +127,22 @@ export class InkFlow {
             this.reset();
             return;
         }
-        this.g.frame = identity;
-        this.lod = quality === 'high' ? 2 : quality === 'medium' ? 1 : 0;
+        this.steps = STEPS[quality === 'high' ? 2 : quality === 'medium' ? 1 : 0];
         this.clock = ms * 0.001;
         this.floor = floor;
         const now = this.wake.record(this.pose, ms, speed, clip, elapsed, chargeAt);
         this.body(now, 'waist', 1);
         this.body(now, 'chest', -1);
-        if (this.lod) {
-            this.limb(now, 'palm', 1);
-            if (now.run > 0.05 || now.roll > 0.05) {
-                this.limb(now, 'leftFoot', 1);
-                this.limb(now, 'rightFoot', -1);
-            }
-        }
-        this.blade(now);
     }
 
     private body(now: Pose, name: 'waist' | 'chest', side: number) {
-        const n = STEPS[this.lod],
-            upper = name === 'chest';
+        const n = this.steps,
+            upper = name === 'chest',
+            path = this.paths[upper ? 1 : 0];
         const seed = upper ? 3.7 : 0.32;
         const t = this.clock;
         for (let i = 0; i <= n; i++) {
-            const k = this.path[i],
+            const k = path[i],
                 u = i / n,
                 arc = sin(PI * u);
             const old = this.wake.sample(name, now.ms - (upper ? 322 : 410) * u);
@@ -194,80 +178,8 @@ export class InkFlow {
                 sqrt(arc) *
                 (0.44 + 0.74 * crest + 0.13 * sin(1.87 * phase + seed)) *
                 (1 + 0.29 * roll + 0.18 * lift);
-            const front = this.d.copy(p).add(now[name], -1).dot(this.view.forward);
-            k.alpha = (upper ? 0.88 : 1) * pulse(u, 0, 0.09, 0.72, 1) * (1 - 0.24 * smooth(front, 0.12, 0.54));
         }
-        this.paint(n, seed, true);
-    }
-
-    private limb(now: Pose, name: 'palm' | 'rightFoot' | 'leftFoot', side: number) {
-        const n = STEPS[this.lod] >> 1,
-            foot = name !== 'palm';
-        const seed = foot ? 2.6 * side : 4.6;
-        for (let i = 0; i <= n; i++) {
-            const k = this.path[i],
-                u = i / n,
-                arc = sin(u * PI);
-            const old = this.wake.sample(name, now.ms - u * (foot ? 186 : 245));
-            const phase = (k.phase = 8 * u - this.clock * 10 + seed);
-            const c = cos(old.yaw),
-                s = sin(old.yaw);
-            const x = side * (0.09 + 0.09 * sin(phase * 0.64)) * arc;
-            const z = -0.26 * u + 0.07 * sin(phase) * arc;
-            const p = k.point
-                .mix(now[name], old[name], 0.82)
-                .shift(
-                    c * x + s * z,
-                    0.11 * arc + 0.046 * sin(phase) + u * (foot ? 0.044 : -0.17),
-                    c * z - s * x,
-                );
-            p.y = max(this.floor + 0.038, p.y);
-            k.radius = (foot ? 0.047 : 0.052) * sqrt(arc) * (0.85 + 0.22 * cos(phase));
-            k.alpha = arc * (foot ? 0.73 * now.run : 0.5 + 0.35 * now.strike);
-        }
-        this.paint(n, seed, false);
-    }
-
-    private blade(now: Pose) {
-        // A narrow travelling helix on the actual edge. A swing leaves its
-        // outer edge behind while the guard stays attached to the grip.
-        const n = STEPS[this.lod],
-            t = this.clock;
-        const blade = this.d.copy(now.tip).add(now.grip, -1).unit();
-        // Use the weapon basis through vertical cuts, where cross(up,blade)
-        // would vanish and reverse the twist for one frame.
-        const across = this.a.copy(now.bladeSide).add(blade, -blade.dot(now.bladeSide));
-        if (across.length() < 0.01) across.set(blade.z, 0, -blade.x);
-        across.unit();
-        const up = this.b.set(
-            blade.y * across.z - blade.z * across.y,
-            blade.z * across.x - blade.x * across.z,
-            blade.x * across.y - blade.y * across.x,
-        );
-        for (let i = 0; i <= n; i++) {
-            const k = this.path[i],
-                u = i / n,
-                arc = sin(PI * u);
-            const phase = (k.phase = u * 12.4 - t * 10.6);
-            const swirl = phase * 0.78 + 0.31 * sin(phase * 0.62);
-            const r = (0.026 + 0.031 * arc + 0.014 * sin(phase)) * (1 + 0.32 * now.charge);
-            const past = this.wake.sample('tip', now.ms - u * 91).tip;
-            const p = k.point
-                .mix(now.grip, now.tip, u)
-                .add(across, r * cos(swirl))
-                .add(up, r * sin(swirl));
-            p.add(this.p.copy(past).add(now.tip, -1), u * (0.08 + 0.35 * now.strike));
-            p.y = max(this.floor + 0.026, p.y);
-            k.radius =
-                (0.032 + 0.014 * cos(phase + 0.8)) * (1 + 0.42 * now.charge + 0.6 * now.strike) * sqrt(arc);
-            k.alpha = (0.76 + 0.21 * now.charge) * pulse(u, 0, 0.12, 0.83, 1);
-        }
-        this.paint(n, 1.74, false);
-    }
-
-    private paint(n: number, seed: number, main: boolean) {
-        const path = this.path,
-            { up, right } = this.view;
+        const { up, right } = this.view;
         // Smooth the joins between history samples, keeping both tips fixed.
         // The scratch tangent holds the previous unsmoothed centre.
         for (let i = 1; i < n; i++) {
@@ -295,117 +207,29 @@ export class InkFlow {
             const turn = path[i - 1].tangent.dot(path[i + 1].tangent);
             path[i].radius *= 0.24 + 0.76 * smooth(turn, -0.4, 0.92);
         }
-        // Secondary filaments separate at the crest, then rejoin or thin out.
-        const layers = main ? this.lod + 1 : 1;
-        for (let layer = 0; layer < layers; layer++) {
-            const sign = layer === 1 ? 1 : -1;
-            for (let i = 0; i <= n; i++) {
-                const k = path[i],
-                    phase = k.phase;
-                const split = 0.5 + 0.5 * sin(phase * 0.84 + seed + layer * 2.6);
-                const offset = layer ? sign * k.radius * (0.61 + 0.98 * split) : 0;
-                const width = k.radius * (layer ? 0.04 + 0.18 * split : 1);
-                const alpha = k.alpha * (layer ? 0.08 + 0.73 * split : 1);
-                const tone = layer === 2 ? 0x416473 : 0x04131e;
-                this.a.copy(k.point).add(k.normal, offset - width);
-                this.b.copy(k.point).add(k.normal, offset + width);
-                this.g.pair(
-                    i,
-                    this.a,
-                    this.b,
-                    tone,
-                    alpha,
-                    tone,
-                    alpha,
-                    FLOW,
-                    sin(0.78 * phase + seed + layer),
-                    sin(phase),
-                    cos(phase),
-                );
-            }
-        }
-        if (main) {
-            if (this.lod) this.crests(n, seed);
-            this.spray(n, seed);
-        }
     }
 
-    // Split short jets off the outer bank. Each advances, arches under gravity
-    // and disappears before wrapping to the next breaking wave.
-    private crests(n: number, seed: number) {
-        const count = this.lod * 2;
-        for (let j = 0; j < count; j++) {
-            const life = fract(this.clock * 0.92 + seed + j * 0.38197);
-            const source = n * (0.13 + 0.61 * life);
-            const k = this.path[Math.floor(source)],
-                next = this.path[Math.floor(source) + 1];
-            const s = fract(source),
-                side = j % 2 ? -1 : 1;
-            const a = sin(life * PI);
-            this.d.mix(k.tangent, next.tangent, s);
-            const reach = 0.26 + 0.082 * cos(seed + 2 * j);
-            const phase = k.phase + (next.phase - k.phase) * s;
-            for (let i = 0; i <= 10; i++) {
-                const u = i * 0.1,
-                    t = u * a;
-                this.p
-                    .mix(k.point, next.point, s)
-                    .add(this.d, t * reach)
-                    .add(k.normal, side * (0.38 * k.radius + 0.115 * t));
-                this.p.y = max(this.floor + 0.032, this.p.y + t * (0.41 - 0.35 * u));
-                const w = 0.032 * a * (1 - u) * (0.7 + 0.34 * sin(7 * u + seed));
-                const opacity = a * (1 - u * u) * 0.94;
-                this.a.copy(this.p).add(k.normal, -w);
-                this.b.copy(this.p).add(k.normal, w);
-                this.g.pair(
-                    i,
-                    this.a,
-                    this.b,
-                    0x133346,
-                    opacity,
-                    0xd6eeee,
-                    opacity,
-                    FLOW,
-                    sin(phase + u),
-                    sin(phase + 4 * u),
-                    cos(phase + 4 * u),
-                );
-            }
-        }
-    }
-
-    private spray(n: number, seed: number) {
-        const count = SPRAY[this.lod],
-            { right, up } = this.view;
-        for (let j = 0; j < count; j++) {
-            const a = seed + j * 2.39996;
-            const age = fract(this.clock * (1.45 + 0.23 * cos(a)) + j * 0.618 + seed);
-            const index = (0.15 + 0.51 * (0.5 + 0.5 * sin(3 * a)) + 0.28 * age) * n;
-            const k = this.path[Math.floor(index)],
-                next = this.path[Math.floor(index) + 1];
-            const vel = this.d.mix(k.tangent, next.tangent, fract(index)).unit();
-            const side = (j % 2 ? 1 : -1) * (0.38 + 0.19 * sin(a));
-            const flight = 0.36 * age;
-            const p = this.p
-                .mix(k.point, next.point, fract(index))
-                .add(vel, 0.85 * flight)
-                .add(k.normal, side * (k.radius * 1.8 + flight));
-            const rise = 1.08 + 0.51 * cos(2 * a);
-            p.y += flight * (rise - 4.9 * flight);
-            if (p.y < this.floor + 0.012) continue;
-            vel.times(0.85).add(k.normal, side).y += rise - 9.8 * flight;
-            const r = (0.006 + 0.013 * sin(a * 4) ** 4) * (0.52 + 0.48 * sin(PI * age));
-            this.g.sprite(
-                p,
-                right,
-                up,
-                r * (1.3 + 0.75 * vel.length()),
-                r,
-                Math.atan2(vel.dot(up), vel.dot(right)),
-                j % 4 === 1 ? 0xe1f4f3 : 0x163949,
-                0.86 * sin(age * PI),
-                BEAD,
-            );
-        }
+    /** Sample by particle age, not by storage order. The second strand in
+     * each pair lifts off at the crest, then rejoins the same moving path.
+     * The returned vectors are scratch space for one sample. */
+    sample(stream: number, lane: number, age: number) {
+        const path = this.paths[stream >> 1];
+        const at = age * this.steps,
+            i = min(this.steps - 1, Math.floor(at)),
+            f = at - i;
+        const a = path[i],
+            b = path[i + 1],
+            k = this.knot;
+        k.point.mix(a.point, b.point, f);
+        k.normal.mix(a.normal, b.normal, f);
+        k.tangent.mix(a.tangent, b.tangent, f).unit();
+        k.phase = a.phase + (b.phase - a.phase) * f;
+        k.radius = a.radius + (b.radius - a.radius) * f;
+        const split = 0.5 + 0.5 * sin(k.phase * 0.84 + stream * 2.6);
+        const bank = stream & 1 ? (stream === 1 ? 1 : -1) * (1.05 + 1.06 * split) : 0;
+        const offset = lane === 0 ? 0 : lane === 1 ? -0.65 : 1.01;
+        k.point.add(k.normal, k.radius * (bank + offset + 0.09 * sin(k.phase * 2 + lane)));
+        k.point.y = max(this.floor + 0.024, k.point.y);
+        return k;
     }
 }

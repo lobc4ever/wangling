@@ -76,6 +76,7 @@ export class InkSystem {
         if (h) {
             this.water.begin(h.pose, f.ms, h.clip, h.elapsedMs, h.speed, q, f.chargeAt);
             if (!h.skillPose) this.slash.hero(h.pose, h.clip, h.elapsedMs, q);
+            this.water.emit();
         } else this.water.reset();
         if (!f.skills && f.crescent) this.slash.crescent(f.crescent, q);
         if (b) this.warden.draw(b.clip, b.elapsedMs, b.root, q, b.layout, b.disabledSides, b.sockets);

@@ -19,6 +19,13 @@ export async function run({ page, output, capture, dest, reel }) {
     r.camera.follow(b.player);
     entry.stage.reset();
     const tick = () => new Promise((ok) => cc.director.once(cc.Director.EVENT_AFTER_DRAW, () => ok()));
+    // Hash the actual draw buffers at the frozen pose. One colour tuple
+    // encodes mass, pigment, reflection and age. The shape of a current
+    // can change independently of these attributes.
+    const fingerprint = async (data) => {
+      const hash = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, '0')).join('');
+    };
     const normal = entry.cameraPose.bind(entry);
     entry.cameraPose = () => {
       if (!window.detail) return normal();
@@ -73,6 +80,10 @@ export async function run({ page, output, capture, dest, reel }) {
         z: b.player.z,
         vertices: geometry.vertices,
         parcels: vfx.system.water.count,
+        mist: vfx.system.water.mistCount,
+        pigment: await fingerprint(field.colors.subarray(0, field.vertices * 4)),
+        strokes: await fingerprint(geometry.positions.subarray(0, geometry.vertices * 3)),
+        strokeColors: await fingerprint(geometry.colors.subarray(0, geometry.vertices * 4)),
         calls: vfx.drawCalls,
         quality: vfx.quality,
       };

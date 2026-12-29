@@ -16,10 +16,11 @@ const {outputFiles} = await build({
     api.onResolve({filter:/^\.\/RigData$/},()=>process.env.YJ_RIG
       ? {path:resolve(process.env.YJ_RIG)} : {path:'edge',namespace:'fixture'});
     api.onLoad({filter:/./,namespace:'fixture'},()=>({contents:
-      'export const PROFILE=[[0,0],[1,0]], JOINTS=["Pelvis","Chest","Hand.L","Foot.L","Foot.R"], TRACKS={}, SHOTS={};'}));
+      `export const PROFILE=[[0,0],[1,0]], JOINTS=["Brim","Head","Chest","Pelvis"], TURNS=[2,3],
+        SITES=Float32Array.from({length:98*9},(_,i)=>[3,0,0,0,1,0,0,.14,.3][i%9]), TRACKS={}, SHOTS={};`}));
   }}],
 });
-const {InkSystem,Frame,selectQuality,WARNING,HeroPose,FLOW}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+const {InkSystem,Frame,selectQuality,WARNING,HeroPose,MIST}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
 const qualities=['high','medium','low','off'];
 const origin={x:0,z:0};
 const cast=(kind,radius=5)=>({kind,at:0,angle:0,pos:origin,radius,contacts:[]});
@@ -189,26 +190,54 @@ function current(quality='high') {
     for(const joint of pose.joints) joint.set(x,.58,0,yaw);
     pose.edge.set(x,.63,.24,blade);
     s.draw({ms,chargeAt,hero:{pose,speed,clip,elapsedMs:elapsed}});
-    const g=s.geometry;
-    return g.positions.slice(0,g.vertices*3);
+    // One particle in four is a free droplet. Measure the connected
+    // core of the first waist stream separately from the ballistic paths.
+    const n=({high:252,medium:144,low:48,off:0})[s.quality];
+    return s.field.positions.slice(0,n*12).filter((_,i)=>Math.floor(i/12)%4===0);
   }
   return {pose,s,sample};
 }
 
-test('moving ink tapers, advances while idle and stops on the battle clock',()=>{
+test('the original mist, drops and pigment advance at idle and stop on the battle clock',()=>{
   for(const q of ['high','medium','low']) {
     const {s,sample}=current(q);
-    const start=sample(0), later=sample(40);
-    const g=s.geometry;
-    assert.equal(g.normals[0],FLOW);
-    assert.equal(g.colors[3],0);
-    assert.ok(g.colors.subarray(0,g.vertices*4).some((x,i)=>i%4===3 && x>.55));
+    const start=sample(0);
+    const g=s.geometry, f=s.field;
+    assert.equal(g.normals[0],MIST);
+    assert.equal(s.water.mistCount,({high:244,medium:122,low:41})[q]);
+    assert.equal(s.water.count,({high:3712,medium:2116,low:674})[q]);
+    assert.equal(f.colors[0],0,'first core particle fades in');
+    assert.equal(f.colors[3*16+1],Math.fround(.87),'detached droplet pigment');
+    const later=sample(40);
+    const fog=g.positions.slice(0,g.vertices*3), paint=f.colors.slice(0,f.vertices*4);
     assert.notDeepEqual(start,later);
     assert.deepEqual(sample(40),later);
-    assert.equal(s.field.elements,0,'idle uses no density pass');
+    assert.deepEqual(g.positions.slice(0,g.vertices*3),fog);
+    assert.deepEqual(f.colors.slice(0,f.vertices*4),paint);
     const long=sample(900000);
     assert.ok(long.every(Number.isFinite));
-    assert.ok(g.normals.subarray(0,g.vertices*3).every((x,i)=>i%3===0 || Math.abs(x)<=1));
+    assert.ok(f.colors.subarray(0,f.vertices*4).every(Number.isFinite));
+  }
+});
+
+test('charging pulls the current inward without tinting or redirecting the free particles',()=>{
+  for(const [quality,steps] of [['high',252],['medium',144],['low',48]]) {
+    const rest=current(quality), charged=current(quality);
+    for(let ms=0;ms<=840;ms+=60) {
+      rest.sample(ms);
+      charged.sample(ms,0,'Rest',0,ms,0,0,0);
+    }
+    const a=rest.s, b=charged.s;
+    const mist=a.water.mistCount*4, field=a.field.vertices;
+    assert.equal(b.water.mistCount,a.water.mistCount);
+    assert.equal(b.field.vertices,field);
+    assert.deepEqual(b.geometry.positions.subarray(0,3*mist),a.geometry.positions.subarray(0,3*mist));
+    assert.deepEqual(b.geometry.colors.subarray(0,4*mist),a.geometry.colors.subarray(0,4*mist));
+    assert.deepEqual(b.field.colors.subarray(0,4*field),a.field.colors.subarray(0,4*field));
+    const src=a.field.positions, dst=b.field.positions, end=4*steps*12;
+    assert.notDeepEqual(dst.subarray(0,end),src.subarray(0,end));
+    for(let i=3*12;i<end;i+=4*12) assert.deepEqual(dst.subarray(i,i+12),src.subarray(i,i+12));
+    assert.deepEqual(dst.subarray(end,3*field),src.subarray(end,3*field));
   }
 });
 
@@ -254,7 +283,7 @@ test('turns, blade motion, charge, roll and recoil reshape the current without n
   assert.notDeepEqual(frame('Recoil',0,103),rest);
   assert.notDeepEqual(frame('Roll',0,200),rest);
   const swing=frame('Three_Beats',0,420,0,1.25);
-  // The wake at the hip responds to the blade, not just the blade strip.
+  // The hip responds to the moving blade independently of the edge particles.
   assert.notDeepEqual(swing.slice(0,180),frame('Three_Beats',0,420).slice(0,180));
   assert.notDeepEqual(frame('Three_Beats',0,575,0,0,0).slice(0,180),rest.slice(0,180));
 });
@@ -267,12 +296,12 @@ test('an active sword, maximum warnings and ink toggles fit the existing buffers
   for (const q of [...qualities,'high']) {
     s.quality=q;
     const p=sample(380);
-    if(q==='off') assert.equal(p.length,0);
-    else assert.ok(p.length && p.length<=1536*3,'shared preview capacity');
+    if(q==='off') assert.equal(s.field.elements+s.geometry.elements,0);
+    else assert.ok(p.length);
     s.draw({ms:400,hero:{pose,speed:5,clip:'Run_Attack',elapsedMs:420},warnings,skills:[cast('shock')]});
     assert.equal(s.warnings.drawn,64);
     assert.equal(s.slash.beat,2);
-    assert.equal(s.water.count,({high:648,medium:392,low:120,off:0})[q]);
+    assert.equal(s.water.count,({high:4360,medium:2508,low:794,off:0})[q]);
     for (const g of [s.geometry,s.field]) {
       assert.ok(g.vertices<=g.capacity);
       assert.ok(g.indices16.subarray(0,g.elements).every(i=>i<g.vertices));

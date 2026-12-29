@@ -10,16 +10,16 @@ import {hud} from '../../../game/ink-hud.ts';
 // Creator resolves extensionless imports and provides private skeletal samples.
 // Geometry-only tests also work on a public checkout with a straight two-point edge.
 const {outputFiles} = await build({
-  stdin:{contents:"export * from './System';export * from './Geometry';",resolveDir:resolve(import.meta.dirname,'..')},
+  stdin:{contents:"export * from './System';export * from './Geometry';export * from './Water';",resolveDir:resolve(import.meta.dirname,'..')},
   bundle:true,format:'esm',write:false,
   plugins:[{name:'rig',setup(api){
     api.onResolve({filter:/^\.\/RigData$/},()=>process.env.YJ_RIG
       ? {path:resolve(process.env.YJ_RIG)} : {path:'edge',namespace:'fixture'});
     api.onLoad({filter:/./,namespace:'fixture'},()=>({contents:
-      'export const PROFILE=[[0,0],[1,0]], SITES=[], JOINTS=[], TURNS=[], TRACKS={}, SHOTS={};'}));
+      'export const PROFILE=[[0,0],[1,0]], JOINTS=["Pelvis","Chest","Hand.L","Foot.L","Foot.R"], TRACKS={}, SHOTS={};'}));
   }}],
 });
-const {InkSystem,Frame,selectQuality,WARNING}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
+const {InkSystem,Frame,selectQuality,WARNING,HeroPose,FLOW}=await import('data:text/javascript;base64,'+Buffer.from(outputFiles[0].contents).toString('base64'));
 const qualities=['high','medium','low','off'];
 const origin={x:0,z:0};
 const cast=(kind,radius=5)=>({kind,at:0,angle:0,pos:origin,radius,contacts:[]});
@@ -175,5 +175,108 @@ test('empty shock and crescent animate on the 2D fallback, with no duplicate wor
     hud({text(){},rect(){},path(points){buttons.push(points);}},run);
     assert.deepEqual(frame(true),buttons);
     assert.ok(frame(false).length>buttons.length);
+  }
+});
+
+// A simple pose with world-space landmarks exercises the public fixture as
+// well as the optional production rig. No animation data is checked in.
+function current(quality='high') {
+  const pose=new HeroPose(), s=new InkSystem();
+  s.quality=quality;
+  s.view.angle(.13,.8);
+  function sample(ms,x=0,clip='Rest',speed=0,elapsed=ms,yaw=0,blade=yaw,chargeAt=null) {
+    pose.root.set(x,0,0,yaw);
+    for(const joint of pose.joints) joint.set(x,.58,0,yaw);
+    pose.edge.set(x,.63,.24,blade);
+    s.draw({ms,chargeAt,hero:{pose,speed,clip,elapsedMs:elapsed}});
+    const g=s.geometry;
+    return g.positions.slice(0,g.vertices*3);
+  }
+  return {pose,s,sample};
+}
+
+test('moving ink tapers, advances while idle and stops on the battle clock',()=>{
+  for(const q of ['high','medium','low']) {
+    const {s,sample}=current(q);
+    const start=sample(0), later=sample(40);
+    const g=s.geometry;
+    assert.equal(g.normals[0],FLOW);
+    assert.equal(g.colors[3],0);
+    assert.ok(g.colors.subarray(0,g.vertices*4).some((x,i)=>i%4===3 && x>.55));
+    assert.notDeepEqual(start,later);
+    assert.deepEqual(sample(40),later);
+    assert.equal(s.field.elements,0,'idle uses no density pass');
+    const long=sample(900000);
+    assert.ok(long.every(Number.isFinite));
+    assert.ok(g.normals.subarray(0,g.vertices*3).every((x,i)=>i%3===0 || Math.abs(x)<=1));
+  }
+});
+
+test('the wake lags actual displacement, catches up after braking and resets on warps',()=>{
+  const {s,sample}=current();
+  const left=p=>Math.min(...p.filter((_,i)=>i%3===0));
+  let wake;
+  for(let ms=0;ms<=600;ms+=20) wake=sample(ms,ms*.005,'Run',5,ms,Math.PI/2);
+  assert.ok(left(wake)<1.6);
+  for(let ms=620;ms<=1300;ms+=20) wake=sample(ms,3,'Run_Brake',0,ms-600,Math.PI/2);
+  assert.ok(left(wake)>1.7);
+  assert.deepEqual(sample(1320,-4),current().sample(1320,-4));
+  for(let n=0;n<3;n++) {
+    sample(1340,-3.8,'Roll',12.5,180);
+    s.reset();
+    assert.deepEqual(sample(0),current().sample(0));
+  }
+});
+
+test('sampling the same run at different rates preserves the path through the history seam',()=>{
+  const run=dt=>{
+    const {sample}=current();
+    let p;
+    for(let ms=0;ms<=1200;ms+=dt) p=sample(ms,ms*.005,'Run',5,ms,Math.PI/2);
+    return p;
+  };
+  const a=run(10);
+  for(const dt of [20,40]) {
+    const b=run(dt);
+    assert.equal(a.length,b.length);
+    assert.ok(a.every((v,i)=>Math.abs(v-b[i])<1e-5));
+  }
+});
+
+test('turns, blade motion, charge, roll and recoil reshape the current without new hit events',()=>{
+  const frame=(...params)=>{
+    const {sample}=current();
+    sample(800);
+    return sample(840,0,...params);
+  };
+  const rest=frame();
+  assert.notDeepEqual(frame('Run',5,40,Math.PI),rest);
+  assert.notDeepEqual(frame('Recoil',0,103),rest);
+  assert.notDeepEqual(frame('Roll',0,200),rest);
+  const swing=frame('Three_Beats',0,420,0,1.25);
+  // The wake at the hip responds to the blade, not just the blade strip.
+  assert.notDeepEqual(swing.slice(0,180),frame('Three_Beats',0,420).slice(0,180));
+  assert.notDeepEqual(frame('Three_Beats',0,575,0,0,0).slice(0,180),rest.slice(0,180));
+});
+
+test('an active sword, maximum warnings and ink toggles fit the existing buffers',()=>{
+  const {pose,s,sample}=current();
+  const warnings=Array.from({length:64},()=>({move:'sweep',pos:origin,radius:2,start:0,impact:600}));
+  pose.washCount=26;
+  for(let i=0;i<26;i++) pose.wash[i].set(0,.65,0,i*.056);
+  for (const q of [...qualities,'high']) {
+    s.quality=q;
+    const p=sample(380);
+    if(q==='off') assert.equal(p.length,0);
+    else assert.ok(p.length && p.length<=1536*3,'shared preview capacity');
+    s.draw({ms:400,hero:{pose,speed:5,clip:'Run_Attack',elapsedMs:420},warnings,skills:[cast('shock')]});
+    assert.equal(s.warnings.drawn,64);
+    assert.equal(s.slash.beat,2);
+    assert.equal(s.water.count,({high:648,medium:392,low:120,off:0})[q]);
+    for (const g of [s.geometry,s.field]) {
+      assert.ok(g.vertices<=g.capacity);
+      assert.ok(g.indices16.subarray(0,g.elements).every(i=>i<g.vertices));
+      assert.ok(g.positions.subarray(0,g.vertices*3).every(Number.isFinite));
+    }
   }
 });

@@ -10,7 +10,7 @@ const recovery=['recovery','recovery-gl1','recovery-baseline'].includes(mode);
 const hearing=mode==='audio'||mode==='audio-pairs';
 const paired=mode==='pairs'||mode==='pairs-gl1'||mode==='audio-pairs'||recovery;
 const freeze=mode==='freeze'||mode==='freeze-gl1';
-const forceGL1=mode==='gl1'||mode==='pairs-gl1'||mode==='recovery-gl1'||mode==='freeze-gl1';
+const forceGL1=mode==='gl1'||mode==='pairs-gl1'||mode==='recovery-gl1'||mode==='freeze-gl1'||mode==='flow-gl1';
 const packages=paired?JSON.parse(await readFile(resolve(wxDir,'game.json'),'utf8')).subpackages:[];
 const requested=new Set();
 await mkdir(dest,{recursive:true});
@@ -35,7 +35,7 @@ const errors=[];
 try {
   if(freeze)freezeSession=await (await import('./integration/freeze.mjs')).openPlayer(chromium);
   browser=freezeSession?.browser??await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-swiftshader','--disable-background-timer-throttling','--disable-renderer-backgrounding']});
-  const page=freezeSession?.page??await browser.newPage({viewport:{width:360,height:640},hasTouch:true,isMobile:true,deviceScaleFactor:['visual','ink-ui'].includes(mode)?2:1});
+  const page=freezeSession?.page??await browser.newPage({viewport:{width:360,height:640},hasTouch:true,isMobile:true,deviceScaleFactor:['visual','ink-ui','flow','flow-reel'].includes(mode)?2:1});
   const log=[];
   page.on('pageerror',e=>{if(errors.length<10)console.log('EXCEPTION',e.stack?.slice(0,950));errors.push(String(e));});
   page.on('console',m=>{
@@ -167,6 +167,10 @@ try {
     if(['trace','warnings','bench','campaign','reel','visual','ink-ui'].includes(mode)) {
       const task=await import('./integration/'+(mode==='reel'?'trace':mode)+'.mjs');
       await task.run({page,manifest,output,capture,stats,dest,browser,reel:mode==='reel'});
+    }
+    if(['flow','flow-reel','flow-gl1'].includes(mode)) {
+      const {run}=await import('./integration/flow.mjs');
+      await run({page,output,capture,dest,reel:mode==='flow-reel'});
     }
     if(hearing) {
       await audioTest.run({page,output,capture,paired,mode});

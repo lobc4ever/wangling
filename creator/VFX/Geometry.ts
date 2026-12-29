@@ -121,7 +121,8 @@ export const FLAT = 0,
     BRUSH = 2,
     MIST = 3,
     BEAD = 4,
-    UNDER = 5;
+    UNDER = 5,
+    FLOW = 6;
 
 /** Fixed capacity SOA. One strip emits two vertices per knot, six indices per span.
  *  In the colour pass the 'normal' stream carries kind and two paint parameters.
